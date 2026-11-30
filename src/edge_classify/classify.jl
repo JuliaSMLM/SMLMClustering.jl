@@ -52,7 +52,7 @@ function classify_emitters(x_um::AbstractVector{<:Real}, y_um::AbstractVector{<:
     validate(cfg)
     t0 = time_ns()
     x = collect(Float64, x_um); y = collect(Float64, y_um)
-    _check_coords(permutedims(hcat(x, y)))      # finite, in range: see _check_coords
+    _check_coords(x, y)                   # finite, in range: see _check_coords
     raw = _classify(x, y, fov, cfg)
     return _build_info(raw, cfg, fov, t0)
 end

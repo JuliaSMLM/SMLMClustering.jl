@@ -124,6 +124,33 @@ struct _DummyClusterCfg <: AbstractClusterConfig end
         smldh = BasicSMLD([e2(x, y, 1) for (x, y) in base], IdealCamera(1:128, 1:128, 0.1), 1, 1,
                           Dict{String,Any}())
         @test_throws ArgumentError cluster_statistics(smldh, HopkinsConfig(region = [badcell]))
+        # Cell regions get the polygon checks: at least 3 vertices, holes too.
+        sq = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+        @test_throws ArgumentError cluster_statistics(smldh,
+            HopkinsConfig(region = [CellPolygon([(0.0, 0.0), (1.0, 1.0)])]))
+        @test_throws ArgumentError cluster_statistics(smldh,
+            HopkinsConfig(region = [CellPolygon(sq, [[(1.0, 1.0), (2.0, 2.0)]])]))
+        # A region and the data together must meet the coordinate rule: reference points
+        # are drawn from the region, distances measured to the data.
+        two(a, b) = BasicSMLD([e2(a..., 1), e2(b..., 1)], IdealCamera(1:128, 1:128, 0.1), 1, 1,
+                              Dict{String,Any}())
+        far = [(0.0, 0.0), (1e153, 0.0), (1e153, 1.0), (0.0, 1.0)]
+        @test_throws ArgumentError cluster_statistics(two((0.0, 0.0), (1.0, 1.0)),
+            HopkinsConfig(n_samples = 1, seed = 1, region = far))
+        unit = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        @test_throws ArgumentError cluster_statistics(two((1e153, 0.0), (1e153, 1.0)),
+            HopkinsConfig(n_samples = 1, seed = 1, region = unit))
+        # 3D Hopkins anywhere in the rule: the same H at a scale where cubed distances
+        # used to overflow (an exact power-of-two scale, so the points are the same).
+        h3(sc) = cluster_statistics(BasicSMLD([e3(sc * x, sc * y, sc * z) for (x, y, z) in p3],
+                                              IdealCamera(1:128, 1:128, 0.1), 1, 1, Dict{String,Any}()),
+                                    HopkinsConfig(use_3d = true, seed = 3))[2].statistic
+        p3[7] = (p3[7][1], p3[7][2], 0.0)
+        @test isfinite(h3(1.0)) && h3(2.0^365) == h3(1.0)
+        # The private HDBSCAN core still takes a matrix view.
+        Xv = [0.0 0.1 1.0 1.1; 0.0 0.1 1.0 1.1]
+        @test length(SMLMClustering._hdbscan_core(view(Xv, :, :); min_points = 2, min_cluster_size = 2,
+            knn_graph_k = 3, cluster_selection_method = :eom)) == 4
     end
 
 end

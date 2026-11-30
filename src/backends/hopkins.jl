@@ -132,10 +132,20 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
             hi[k] = maximum(col)
         end
     end
+    # Reference points come from [lo, hi] and data points from the data's own range,
+    # so both together must meet the coordinate rule (a region far larger than the
+    # data would otherwise put query points out of range).
+    if use_region
+        _check_coords(hcat(lo, hi, vec(minimum(X; dims = 2)), vec(maximum(X; dims = 2))))
+    end
     extent = hi .- lo
     # Degenerate envelope (zero-extent bbox, or zero-area polygon bbox): uniform
     # sampling is undefined. Return NaN — callers can interpret.
     any(==(0.0), extent) && return NaN
+    # Distances are raised to the power d after an exact power-of-two scaling to the
+    # envelope's size, so the powers cannot overflow anywhere in the coordinate rule
+    # (H, a ratio of sums of powers, is unchanged by the scaling to the bit).
+    e = exponent(max(maximum(extent), maximum(k -> maximum(view(X, k, :)) - minimum(view(X, k, :)), 1:d)))
 
     # Cap rejection attempts per reference point so a thin/near-empty polygon can't
     # hang; on exhaustion the group's H is NaN.
@@ -173,7 +183,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
                 end
             end
             _, dists = NearestNeighbors.knn(tree, ref, 1, true)
-            u_sum += dists[1]^d
+            u_sum += ldexp(dists[1], -e)^d
         end
 
         # 2. Sampled real points: drawn without replacement via partial
@@ -189,7 +199,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
             # k=2 because the nearest neighbor of a data point in its own tree
             # is itself (distance 0); we want the second-nearest.
             _, dists = NearestNeighbors.knn(tree, Vector(pt), 2, true)
-            w_sum += dists[2]^d
+            w_sum += ldexp(dists[2], -e)^d
         end
 
         denom = u_sum + w_sum
@@ -208,11 +218,12 @@ function _check_hopkins_polygon(p::Vector{NTuple{2,Float64}})
     return nothing
 end
 
-# Validate a Hopkins multi-cell region: every outer ring and hole finite.
+# Validate a Hopkins multi-cell region: every outer ring and hole as a polygon.
 function _check_hopkins_cells(cells::Vector{CellPolygon})
-    all(c -> all(t -> isfinite(t[1]) && isfinite(t[2]), c.outer) &&
-             all(h -> all(t -> isfinite(t[1]) && isfinite(t[2]), h), c.holes), cells) ||
-        throw(ArgumentError("HopkinsConfig.region cell has non-finite vertices"))
+    for c in cells
+        _check_hopkins_polygon(c.outer)
+        foreach(_check_hopkins_polygon, c.holes)
+    end
     return nothing
 end
 

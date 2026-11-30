@@ -44,18 +44,23 @@ end
 # NearestNeighbors has no answer: for an Inf coordinate on Julia 1.10 it returns
 # invalid neighbor indices (the kNN graph of MRFDensityClusterConfig wrote through
 # them, crashing Julia), and when a squared distance overflows it leaves neighbor
-# slots unfilled. Returns X.
+# slots unfilled. The matrix form (one row per axis) returns X; the second form takes
+# one iterable of Float64 values per axis and allocates nothing.
+_coords_ok(v) = isempty(v) || (all(isfinite, v) && _halfrange_ok(v))
+_coords_error() = ArgumentError(
+    "coordinates must be finite and at most 1e150 from the middle of their range on " *
+    "each axis; remove localizations with a NaN or Inf coordinate first.")
 function _check_coords(X::AbstractMatrix{Float64})
-    size(X, 2) == 0 && return X
-    (all(isfinite, X) && all(k -> _halfrange_ok(view(X, k, :)), axes(X, 1))) ||
-        throw(ArgumentError(
-            "coordinates must be finite and at most 1e150 from the middle of their " *
-            "range on each axis; remove localizations with a NaN or Inf coordinate first."))
+    all(k -> _coords_ok(view(X, k, :)), axes(X, 1)) || throw(_coords_error())
     return X
+end
+function _check_coords(axes_values...)
+    all(_coords_ok, axes_values) || throw(_coords_error())
+    return nothing
 end
 
 # Every KD-tree in the package is built here, from checked coordinates.
-_kdtree(X::Matrix{Float64}) = NearestNeighbors.KDTree(_check_coords(X))
+_kdtree(X::AbstractMatrix{Float64}) = NearestNeighbors.KDTree(_check_coords(X))
 
 # Symmetric n×n pairwise Euclidean distance matrix from a d×n column-major matrix.
 _pairwise_distances(X::Matrix{Float64}) = Distances.pairwise(Euclidean(), X; dims=2)
@@ -131,7 +136,7 @@ function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
         return (fill(NaN, n), nothing)
     end
     pts = [(emitters[j].x, emitters[j].y) for j in 1:n]  # μm
-    _check_coords([Float64(p[i]) for i in 1:2, p in pts])   # before duplicates: NaN, NaN
+    _check_coords((Float64(p[1]) for p in pts), (Float64(p[2]) for p in pts))  # before duplicates
     _has_coincident(pts) &&
         throw(ArgumentError(
             "Voronoi-density helper: group of $n points contains duplicate " *
