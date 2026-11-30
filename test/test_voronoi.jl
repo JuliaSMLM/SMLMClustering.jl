@@ -169,6 +169,20 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
             Random.seed!(17)
             @test relerr([(0.0, 0.0), (0.001, 0.001), (L, L), (L, L + 0.001)]) < 1e-6
         end
+        # A near-collinear group on which DelaunayTriangulation stalled once its
+        # coordinates were shifted, and a thin hull on which its representative-point
+        # recomputation took seconds.
+        Random.seed!(107)
+        @test relerr([(30000.0, 30000.0), (36666.666666666664, 41333.33333333334),
+                      (43333.333333333336, 52666.66666666667), (50000.0, 64000.0),
+                      (50000.0, 65250.0)]) < 1e-12
+        @test relerr([(0.0, 0.0), (500.0, 0.001), (1000.0, 0.0)]) < 1e-9
+        # Points on hull edges are dropped from the polygon that is cut; the cells stay.
+        @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
+              [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
+        strip = vcat([(2.0 * i, 0.0) for i in 0:10], [(2.0 * i, 0.05) for i in 0:10],
+                     [(20 * rand(rng), 0.05 * rand(rng)) for _ in 1:10])
+        @test relerr(strip) < 1e-9
         # Random sets: uniform, and a 10 nm cluster far out in a field that contains zero.
         for _ in 1:30
             u = [(rand(rng), rand(rng)) for _ in 1:rand(rng, 3:25)]

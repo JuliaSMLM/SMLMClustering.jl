@@ -106,14 +106,14 @@ function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
     return _voronoi_cell_areas(pts)
 end
 
-# True when two of the points coincide. Coordinates compare with ==, so 0.0 and
+# True when two of the points coincide. Coordinates compare as numbers, so 0.0 and
 # -0.0 are the same coordinate (`unique` alone, which uses isequal, keeps both).
+# NaN is not a valid coordinate.
 _has_coincident(pts) =
     length(unique(p -> (p[1] + zero(p[1]), p[2] + zero(p[2])), pts)) < length(pts)
 
 # Clipped Voronoi cell areas (μm²) of distinct 2D points, and the Delaunay
-# triangulation they come from (vertex j is pts[j]; only its indices are meant
-# for callers, since its coordinates are shifted).
+# triangulation they come from (vertex j is pts[j], in Float64).
 #
 # Each cell is computed directly (_clipped_cell_area!): the convex hull cut by the
 # perpendicular bisector toward each Delaunay neighbor. The Delaunay neighbors are
@@ -126,12 +126,17 @@ _has_coincident(pts) =
 # area was summed from absolute coordinates, so a small cell far from zero lost
 # digits (a 1e-6 µm² cell 50 mm from zero came out 43% too large).
 #
-# Coordinates are promoted to Float64. Points whose bounding box lies far from zero,
-# relative to its size, are shifted to center it on the origin (_exact_shift), which
-# loses nothing, and each cell's area is summed around the cell's own center when
-# that shift is exact (_shoelace), so a small cell far from zero keeps its digits.
-# (In 0.4.3, 10 nm cells were wrong by about 1% at 1 cm from zero, and by up to
-# 100% at 10 cm.)
+# Coordinates are promoted to Float64. The triangulation is built from them as they
+# are: its predicates are exact, so a shift gains nothing there, and
+# DelaunayTriangulation stalled on a near-collinear group once shifted. Its final
+# recomputation of a representative point is skipped (`recompute_representative_points
+# = false`): nothing here uses that point, and on a long thin hull it took seconds.
+# The cells are cut in shifted coordinates: points whose bounding box lies far from
+# zero, relative to its size, are shifted to center it on the origin (_exact_shift),
+# which loses nothing, and each cell's area is summed around the cell's own center
+# when that shift is exact (_shoelace), so a small cell far from zero keeps its
+# digits. (In 0.4.3, 10 nm cells were wrong by about 1% at 1 cm from zero, and by up
+# to 100% at 10 cm.)
 #
 # Points that all lie exactly on one line (decided exactly, _collinear) have no
 # cells with area, and raise ArgumentError; exactly coincident points are rejected
@@ -140,7 +145,7 @@ _has_coincident(pts) =
 # Limit: a cell w wide at distance |x| from the local origin carries a relative area
 # error of about 1e-16·|x|/w from the rounded cut points, so only cells far thinner
 # than any real spacing of localizations come out wrong (1e-9 for a 1 nm cell 10 mm
-# out). The cost is O(n·h) for h hull vertices: every cell starts from the hull.
+# out). The cost is O(n·h) for h hull corners: every cell starts from the hull.
 function _voronoi_cell_areas(pts::AbstractVector)
     DT = DelaunayTriangulation
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
@@ -149,11 +154,22 @@ function _voronoi_cell_areas(pts::AbstractVector)
     _collinear(local_pts) && throw(ArgumentError(
         "Voronoi cells: all $(length(pts)) points of a group lie on one line, so " *
         "their cells have no area."))
-    tri = DT.triangulate(local_pts)
-    hull = [local_pts[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]]  # first vertex repeats
+    tri = DT.triangulate(collect(zip(xs, ys)); recompute_representative_points = false)
+    hull = _hull_corners([local_pts[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
     a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
     areas = [_clipped_cell_area!(a, b, hull, local_pts, tri, j) for j in eachindex(local_pts)]
     return (areas, tri)
+end
+
+# The corners of a convex hull given with its vertices in order (the hull list
+# repeats no vertex): each vertex that lies exactly on the line through its two
+# neighbors is dropped (AdaptivePredicates.orient2). DelaunayTriangulation lists
+# points on hull edges as hull vertices; the polygon is the same without them, and
+# cutting it costs less.
+function _hull_corners(ring::Vector{NTuple{2,Float64}})
+    n = length(ring)
+    turns(i) = AdaptivePredicates.orient2(ring[mod1(i - 1, n)], ring[i], ring[mod1(i + 1, n)]) != 0
+    return [ring[i] for i in 1:n if turns(i)]
 end
 
 # The center of the coordinates' range when the range lies far from zero (its
