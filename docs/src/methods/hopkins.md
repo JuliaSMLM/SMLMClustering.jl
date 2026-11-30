@@ -134,6 +134,13 @@ With `per_dataset = true`, a `NaN` group is recorded in
   reference and sample points, so successive runs differ. Raise `random_repeats`
   to average the variance down (linear cost), and set `seed` to make a run
   bit-for-bit reproducible.
+- **Rounding.** Reference points are drawn and tested in the data's own
+  coordinates, so their precision is that of the coordinates. A reference point
+  within rounding of a region edge (about 1e-16 of the coordinates) can be
+  admitted or rejected depending on the polygon's vertex order, and a group or
+  region smaller than about 1e-14 of its distance from zero is sampled coarsely or
+  not at all (`NaN`). Localization data is far from both: a 10 µm field would have
+  to sit about 1e9 m from zero.
 - **`n_samples` relative to group size.** `n_samples` must not exceed the number
   of points in a group; oversized requests yield `NaN` for that group. Smaller
   $m$ gives a noisier estimate, so pair small samples with more repeats.

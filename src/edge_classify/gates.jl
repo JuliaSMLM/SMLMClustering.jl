@@ -95,7 +95,7 @@ function _footprint_fill(xs::Vector{Float64}, ys::Vector{Float64},
     nxf = max(1.0, ceil((x1 - x0) / bin) + 1); nyf = max(1.0, ceil((y1 - y0) / bin) + 1)
     # 2^26 bins already take about 1.5 GB in the flood fill below.
     nxf * nyf <= 2.0^26 || throw(ArgumentError(
-        "KdeValleyConfig: the field of view needs a raster of $(nxf) × $(nyf) bins of " *
+        "KdeValleyConfig: the field of view needs a raster of $(BigInt(nxf)) × $(BigInt(nyf)) bins of " *
         "$(bin) µm (more than 2^26); use a smaller fov_um or a larger footprint_bin_um."))
     nx = Int(nxf); ny = Int(nyf)
     # Clamp before converting to Int: a point far outside the field of view has a bin

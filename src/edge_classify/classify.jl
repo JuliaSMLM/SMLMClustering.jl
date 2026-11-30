@@ -14,7 +14,7 @@ per-emitter class lives **only** in `info.class` (with the `in_cell` / `interior
 accessors) — it is deliberately *not* mirrored into the metadata, because a
 per-emitter side-list desyncs the moment a downstream step subsets emitters. The
 coordinate method is the computational core and returns the `info` directly;
-`fov_um = (xmin, xmax, ymin, ymax)` in µm. Coordinates, converted to `Float64`,
+`fov_um = (xmin, xmax, ymin, ymax)` in µm, finite. Coordinates, converted to `Float64`,
 must be finite and at most 1e150 from the middle of their range on each axis;
 otherwise `ArgumentError`.
 """

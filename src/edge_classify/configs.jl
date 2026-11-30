@@ -47,7 +47,10 @@ end
 Adaptive density-valley gate for dSTORM data. Gates on the per-FOV KDE density valley
 (threshold-free, no per-cell tuning). The defaults are tuned for dSTORM membrane data
 — notably `alpha_nm = 600` (vs. the polygon default of 300) — so a bare
-`KdeValleyConfig()` is the intended entry point.
+`KdeValleyConfig()` is the intended entry point. `footprint_bin_um` must be finite
+and positive, and the footprint raster (the field of view in bins of
+`footprint_bin_um`, widened to the data up to one field width on each side) may
+have at most 2^26 bins; otherwise `classify_emitters` raises `ArgumentError`.
 """
 Base.@kwdef struct KdeValleyConfig <: AbstractEdgeClassifyConfig
     alpha_nm::Float64          = 600.0

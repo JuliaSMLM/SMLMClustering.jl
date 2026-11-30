@@ -28,7 +28,7 @@ info           = classify_emitters(x_um, y_um, cfg::AbstractEdgeClassifyConfig; 
   per-emitter side-list in metadata would silently desync the moment a downstream step
   subsets emitters; only the *geometry* — safe under subsetting — is mirrored.)
 - **Coordinate form** (computational core): returns the `info` directly.
-  `fov_um = (xmin, xmax, ymin, ymax)` in µm (accepts any `Real` tuple).
+  `fov_um = (xmin, xmax, ymin, ymax)` in µm (accepts any `Real` tuple; must be finite).
 
 ## Concept
 
@@ -153,7 +153,10 @@ dimmer acquisition shifts the cell mode and its left base tracks it — no per-c
 dataset.)
 
 **3 — Fill the footprint.** The kept points are rasterized onto a grid (`footprint_bin_um`,
-0.2 µm): a bin is marked occupied if any kept point falls in it. Single-molecule blinking
+0.2 µm, finite and positive) spanning the field of view, widened to the data by up to one
+field width on each side; a grid of more than 2^26 bins (a field about 1.6 mm across at
+0.2 µm) is refused with an `ArgumentError`. A bin is marked occupied if any kept point falls
+in it. Single-molecule blinking
 leaves gaps and empty pockets inside this occupancy map that are not really background, so
 they are recovered geometrically. The occupied bins are first **dilated** by
 `footprint_closing_px` (3 px) — not to grow the cell, but only to seal the thin necks and
@@ -180,7 +183,7 @@ membrane data, so a bare `KdeValleyConfig()` is the intended entry point.
 | `valley_nbins` | 140 | — | log-density histogram bins for the left-base threshold |
 | `valley_floorfrac` | 0.05 | — | left-base cutoff as a fraction of the dominant-mode peak |
 | `valley_smooth` | 4 | bins | ± window for histogram smoothing |
-| `footprint_bin_um` | 0.2 | µm | raster bin for the footprint fill |
+| `footprint_bin_um` | 0.2 | µm | raster bin for the footprint fill (finite, > 0; at most 2^26 bins) |
 | `footprint_closing_px` | 3 | px | neck-sealing dilation radius for the flood-fill |
 
 (plus the shared mask-pipeline fields listed under `OuterPolygonConfig`.)
