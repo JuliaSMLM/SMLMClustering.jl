@@ -141,38 +141,34 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         relerr(pts) = maximum(abs.(areas(pts) ./ exact_cells(pts) .- 1))
         # Points on a ring: DelaunayTriangulation's clipping threw KeyError for
         # regular polygons, among them a decagon centered at (100, 100).
-        Random.seed!(3)
         @test relerr([(100 + cospi(2j / 10), 100 + sinpi(2j / 10)) for j in 0:9]) < 1e-12
         rng = Xoshiro(5)
         for _ in 1:40
             n = rand(rng, 4:12); θ = 2π * rand(rng); r = 10.0^rand(rng, -2:1)
             o = rand(rng, (0.0, 1.0, 5.0, 100.0))
             ring = [(o + r * cos(θ + 2π * j / n), o + r * sin(θ + 2π * j / n)) for j in 1:n]
-            Random.seed!(rand(rng, 1:10^6))
             @test maximum(abs.(areas(ring) ./ (r^2 * sin(2π / n) / 2) .- 1)) < 1e-9
         end
         # Small cells at a hull corner, 3.9 nm apart in a 10 µm field: the library gave
         # one of them no area, and with one more point 35% of it.
         d = 1 / 256
-        Random.seed!(17)
         @test relerr([(10.0, 10.0), (0.0, 10.0), (10.0, 0.0), (10 + d, 3d), (10 + d, 2d)]) < 1e-12
-        Random.seed!(17)
         @test relerr([(10.0, 10.0), (0.0, 10.0), (10.0, 0.0), (10 + 3d, 0.0), (10 + d, 3d), (10 + d, 2d)]) < 1e-12
         # A 1e-6 µm² cell in a 10 cm field: summing its area from absolute coordinates
         # made it 43% too large.
         L = 100000.0; c = L / 2
         @test relerr([(0.0, 0.0), (L, 0.0), (0.0, L), (L, L), (c, c),
                       (c + 0.001, c), (c - 0.001, c), (c, c + 0.001), (c, c - 0.001)]) < 1e-6
-        # A 1e-15 µm² cell at one end of a hull 10 cm long: a cut point placed from
-        # the far end of the edge made it 191% too large.
-        for L in (1e4, 1e5)
-            Random.seed!(17)
+        # A small cell at one end of a long thin hull: a cut point placed from the far
+        # end of the edge made it 1.8% too large at 1 cm (191% at 10 cm).
+        for L in (1e3, 1e4)
             @test relerr([(0.0, 0.0), (0.001, 0.001), (L, L), (L, L + 0.001)]) < 1e-6
         end
+        # At 10 cm the same group is within 1e-8 of its length of a line: rejected.
+        @test_throws ArgumentError areas([(0.0, 0.0), (0.001, 0.001), (1e5, 1e5), (1e5, 1e5 + 0.001)])
         # A near-collinear group on which DelaunayTriangulation stalled once its
         # coordinates were shifted, and a thin hull on which its representative-point
         # recomputation took seconds.
-        Random.seed!(107)
         @test relerr([(30000.0, 30000.0), (36666.666666666664, 41333.33333333334),
                       (43333.333333333336, 52666.66666666667), (50000.0, 64000.0),
                       (50000.0, 65250.0)]) < 1e-12
@@ -189,6 +185,17 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # The cells use a local random number generator: the global one is not advanced.
         Random.seed!(1); areas(g); r1 = rand()
         Random.seed!(1); @test rand() == r1
+        # Groups within about 1e-7 of their extent of a line raise ArgumentError instead
+        # of stalling or coming back wrong: a noise-free line in a 100 µm field (it
+        # stalled about half the time from random insertion orders), and an integer line
+        # with one point 1e5 ulps off it. A line with 1e-6 relative noise passes.
+        nf = [(16.74714745214165, 10.757796219331365), (16.74700711313415, 10.756028417842954),
+              (16.71834252545104, 10.394950612943944), (16.73538594194587, 10.609640581066527),
+              (16.731446402341028, 10.560015575866528), (16.770214733530395, 11.048366710730487)]
+        @test_throws ArgumentError areas(nf)
+        il = [(Float64(i), 2.0i + 1) for i in 1:8]; il[4] = (il[4][1], il[4][2] + 1e5 * eps(il[4][2]))
+        @test_throws ArgumentError areas(il)
+        @test relerr([(t, 0.5t + 3 + 1e-6 * t * randn(rng)) for t in (1.0, 2.5, 3.0, 4.75, 6.0, 8.0)]) < 1e-6
         # Points on hull edges are dropped from the polygon that is cut; the cells stay.
         @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
               [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]

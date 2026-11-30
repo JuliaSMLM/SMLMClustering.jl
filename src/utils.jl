@@ -113,7 +113,8 @@ _has_coincident(pts) =
     length(unique(p -> (p[1] + zero(p[1]), p[2] + zero(p[2])), pts)) < length(pts)
 
 # Clipped Voronoi cell areas (μm²) of distinct 2D points, and the Delaunay
-# triangulation they come from (vertex j is pts[j], in Float64).
+# triangulation they come from (vertex j is pts[j]; its coordinates are shifted and
+# scaled, so only its indices are meant for callers).
 #
 # Each cell is computed directly (_clipped_cell_area!): the convex hull cut by the
 # perpendicular bisector toward each Delaunay neighbor. The Delaunay neighbors are
@@ -126,23 +127,29 @@ _has_coincident(pts) =
 # area was summed from absolute coordinates, so a small cell far from zero lost
 # digits (a 1e-6 µm² cell 50 mm from zero came out 43% too large).
 #
-# Coordinates are promoted to Float64. The triangulation is built from them as they
-# are (its predicates are exact, so a shift gains nothing there), in an insertion
-# order that starts from a wide triangle (_wide_start_order) and with a local random
-# number generator, so results do not depend on, or advance, the global one. Its
-# final recomputation of a representative point is skipped
-# (`recompute_representative_points = false`): nothing here uses that point, and on a
-# long thin hull it took seconds.
-# The cells are cut in shifted coordinates: points whose bounding box lies far from
-# zero, relative to its size, are shifted to center it on the origin (_exact_shift),
-# which loses nothing, and each cell's area is summed around the cell's own center
-# when that shift is exact (_shoelace), so a small cell far from zero keeps its
-# digits. (In 0.4.3, 10 nm cells were wrong by about 1% at 1 cm from zero, and by up
-# to 100% at 10 cm.)
+# Coordinates are promoted to Float64. Points whose bounding box lies far from zero,
+# relative to its size, are shifted to center it on the origin (_exact_shift), which
+# loses nothing. The cells are cut in these coordinates, and each cell's area is
+# summed around the cell's own center when that shift is exact (_shoelace), so a
+# small cell far from zero keeps its digits. (In 0.4.3, 10 nm cells were wrong by
+# about 1% at 1 cm from zero, and by up to 100% at 10 cm.)
 #
-# Points that all lie exactly on one line (decided exactly, _collinear) have no
-# cells with area, and raise ArgumentError; exactly coincident points are rejected
-# by the callers.
+# The triangulation needs more care. DelaunayTriangulation's predicates are exact,
+# but it keeps a representative point inside the triangulation in rounded arithmetic
+# and walks from it to place points outside the current hull, and it takes any first
+# triangle with area at most sqrt(eps) (absolute) as flat and rotates its insertion
+# order away from it. On groups that lie close to a line, from random insertion orders
+# (0.4.3), it then missed edges (cells up to 80 times too large), threw, or did not
+# finish, about half the time for noise-free lines. So it is given the shifted points
+# scaled by a power of two to an extent of about 1 (exact), an insertion order that
+# starts from the widest triangle it can find (_wide_start_order) with a local random
+# number generator (results neither depend on nor advance the global one), and only
+# groups whose widest triangle is clearly not flat: a group that lies on one line, or
+# within about 1e-7 of its extent of one, has no cells worth the name and raises
+# ArgumentError. Its final recomputation of a representative point is skipped
+# (`recompute_representative_points = false`): nothing here uses that point, and on a
+# long thin hull it took seconds. Exactly coincident points are rejected by the
+# callers.
 #
 # Limit: a cell w wide at distance |x| from the local origin carries a relative area
 # error of about 1e-16·|x|/w from the rounded cut points, so only cells far thinner
@@ -153,11 +160,15 @@ function _voronoi_cell_areas(pts::AbstractVector)
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
-    _collinear(local_pts) && throw(ArgumentError(
-        "Voronoi cells: all $(length(pts)) points of a group lie on one line, so " *
-        "their cells have no area."))
-    P = collect(zip(xs, ys)); rng = Random.Xoshiro(0)
-    tri = DT.triangulate(P; insertion_order = _wide_start_order(P, rng), rng = rng,
+    s = 2.0^(-exponent(maximum(p -> max(abs(p[1]), abs(p[2])), local_pts)))
+    Q = [(x * s, y * s) for (x, y) in local_pts]                     # extent in [1/2, 1)
+    rng = Random.Xoshiro(0)
+    order = _wide_start_order(Q, rng)
+    abs(AdaptivePredicates.orient2(Q[order[1]], Q[order[2]], Q[order[3]])) / 2 <= 2 * sqrt(eps()) &&
+        throw(ArgumentError(
+            "Voronoi cells: the $(length(pts)) points of a group lie on one line, or " *
+            "within about 1e-7 of their extent of one, so their cells cannot be computed."))
+    tri = DT.triangulate(Q; insertion_order = order, rng = rng,
                          recompute_representative_points = false)
     hull = _hull_corners([local_pts[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
     a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
@@ -167,13 +178,10 @@ end
 
 # An insertion order for DelaunayTriangulation that starts from a wide triangle: the
 # lowest point (smallest x, then y), the point farthest from it, and the point
-# farthest from the line through those two (largest |orient2|; not on it, since the
-# points are not all collinear); the rest follow in a pseudo-random order from `rng`.
-# DelaunayTriangulation builds its first triangle from the first three points and
-# keeps a representative point inside the triangulation in rounded arithmetic; from a
-# nearly flat first triangle that point can fall outside, and on near-collinear
-# groups the triangulation then missed an edge, threw, or did not finish
-# (DelaunayTriangulation 1.7.0, random insertion orders).
+# farthest from the line through those two (largest |orient2|); the rest follow in a
+# pseudo-random order from `rng`. DelaunayTriangulation builds its first triangle
+# from the first three points; from a nearly flat one, its rounded representative
+# point can fall outside (see _voronoi_cell_areas).
 function _wide_start_order(P::Vector{NTuple{2,Float64}}, rng)
     n = length(P)
     i = argmin(m -> P[m], 1:n)
