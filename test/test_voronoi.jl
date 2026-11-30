@@ -110,6 +110,15 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test SMLMClustering._collinear(big_line)
         t = 1.5e-162
         @test !any(SMLMClustering._collinear(circshift([(t, t), (2t, 2t), (0.0, 2t), (0.0, 0.0)], k)) for k in 0:3)
+        # Exact at any dynamic range: where orient2 itself underflows, an exact rational
+        # check decides (a triangle of area 1 spanning 2^538 to 2^-484, and a collinear
+        # ring spanning 2^543 to 2^-461).
+        x = 2.0^538
+        tri1 = [(x, 0.0), (prevfloat(x), 0.0), (x, 2.0^-484)]
+        @test !any(SMLMClustering._collinear(circshift(tri1, k)) for k in 0:2)
+        @test all(SMLMClustering.region_area(build_mask([circshift(tri1, k)])) == 1.0 for k in 0:2)
+        wide_line = [(ldexp(t, 543), ldexp(1 + 9t, -461)) for t in (-2.0^-24, 27 * 2.0^-14, 27 * 2.0^-49)]
+        @test all(SMLMClustering._collinear(circshift(wide_line, k)) for k in 0:2)
     end
 
     @testset "cell areas against exact rational cells" begin

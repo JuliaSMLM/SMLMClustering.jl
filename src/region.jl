@@ -37,22 +37,27 @@ function _ring_area(ring::AbstractVector{NTuple{2,Float64}})
     return abs(_shoelace(ring))
 end
 
-# True when every vertex of the ring lies on one line, decided exactly
-# (AdaptivePredicates.orient2), so a degenerate ring is recognized whatever its
-# rounded area comes out as. The ring is first scaled by a power of two so its
-# largest coordinate is about 1 (exact), so the products in orient2 neither
-# overflow nor underflow, and the line is taken through the first vertex and the
-# vertex farthest from it (largest coordinate difference, no squares), so a very
-# short first edge cannot underflow the test.
+# True when every vertex of the finite ring lies on one line, decided exactly, so a
+# degenerate ring is recognized whatever its rounded area comes out as. The line is
+# taken through the first vertex and the vertex farthest from it (largest coordinate
+# difference, no squares to underflow); any second point on the line decides.
 function _collinear(ring::AbstractVector{NTuple{2,Float64}})
-    m = maximum(v -> max(abs(v[1]), abs(v[2])), ring)
-    m == 0 && return true                                   # every vertex at the origin
-    s = 2.0^(-exponent(m))
-    P = [(v[1] * s, v[2] * s) for v in ring]
-    a = P[1]
-    b = argmax(v -> max(abs(v[1] - a[1]), abs(v[2] - a[2])), P)
-    b == a && return true
-    return all(v -> AdaptivePredicates.orient2(a, b, v) == 0, P)
+    a = ring[1]
+    b = argmax(v -> max(abs(v[1] - a[1]), abs(v[2] - a[2])), ring)
+    b == a && return true                                   # every vertex the same
+    return all(v -> _orient_is_zero(a, b, v), ring)
+end
+
+# Whether orient2(a, b, c) is exactly zero, for any finite coordinates.
+# AdaptivePredicates.orient2 is exact unless its products overflow or underflow; a
+# finite result of magnitude at least 2^-900 cannot come from those, so it decides
+# (nonzero). A zero, tiny or non-finite result is checked in exact rational
+# arithmetic, which ordinary rings reach only at vertices that are on the line.
+function _orient_is_zero(a::NTuple{2,Float64}, b::NTuple{2,Float64}, c::NTuple{2,Float64})
+    o = AdaptivePredicates.orient2(a, b, c)
+    isfinite(o) && abs(o) >= 2.0^-900 && return false
+    R(x) = Rational{BigInt}(x)
+    return (R(b[1]) - R(a[1])) * (R(c[2]) - R(a[2])) == (R(b[2]) - R(a[2])) * (R(c[1]) - R(a[1]))
 end
 
 # Split a closed vertex ring into SIMPLE sub-rings at any repeated vertex (a
