@@ -108,10 +108,11 @@ GMM split, or a fixed cutoff — to mask dense structure.
   are treated as a boundary-input issue, not a data-shape edge case — mirroring
   `VoronoiConfig`'s guard). Deduplicate localizations beforehand.
 - **Groups on or near a line, coordinates out of range.** As in `VoronoiConfig`,
-  a group whose points lie on one line, or within about 1e-8 to 1e-7 of their
-  span of one, raises `ArgumentError`, and so does a group with coordinates that
-  are not finite, more than 1e150 from the group's center, or nonzero but smaller
-  than about 2^-200 of the group's span.
+  a group of 3 or more points that lie on a straight line, or closer to one than
+  about 1e-8 to 1e-7 of their span, raises `ArgumentError`, and so does a group
+  whose coordinates (converted to `Float64` first) are not finite, lie more than
+  1e150 from the middle of the group's range on either axis, or are nonzero but
+  smaller than about 2^-200 of the group's span.
 - **Hull clipping.** Because cells are clipped to the convex hull, emitters on or
   near the hull boundary have areas smaller than their infinite-plane Voronoi
   cell would be; their density is correspondingly higher than the interior trend.

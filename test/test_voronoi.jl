@@ -227,8 +227,9 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         for o in (0.0, 8192.0, 8193.0)
             @test relerr([(o, 0.0), (o + w, w), (o + 8192.0, 0.0), (o + 8192 - w, w)]) < 1e-9
         end
-        # Coordinates out of range raise ArgumentError: non-finite, beyond 1e150, or a
-        # nonzero coordinate below 2^-200 of the span.
+        # Coordinates out of range raise ArgumentError: non-finite, more than 1e150 from
+        # the middle of the group's range on either axis, or a nonzero coordinate below
+        # 2^-200 of the span.
         @test_throws ArgumentError areas([(0.0, 0.0), (1.0, 0.0), (0.0, Inf)])
         @test_throws ArgumentError areas([(0.0, 0.0), (1e160, 0.0), (0.0, 1e160)])
         @test_throws ArgumentError areas([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1e-320, 0.5)])
@@ -236,6 +237,14 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test_throws ArgumentError areas([(1.0, 0.0), (0.0, 1.0), (d, 0.0), (-2d, d), (0.0, 2d), (2d, -2d)])
         # A nonzero coordinate that scaling would flush to zero is out of range too.
         @test_throws ArgumentError areas([(0.0, 0.0), (nextfloat(0.0), 0.0), (2.0, 0.0), (0.0, 2.0)])
+        # The 1e150 limit is measured from the middle of each axis's range, wherever the
+        # group sits: a rectangle 1.5e150 wide with a corner at zero keeps its exact
+        # quarter areas, and one 2.1e150 wide is out of range.
+        @test areas([(0.0, 0.0), (1.5e150, 0.0), (0.0, 1e149), (1.5e150, 1e149)]) == fill(3.75e298, 4)
+        @test_throws ArgumentError areas([(0.0, 0.0), (2.1e150, 0.0), (0.0, 1.0), (2.1e150, 1.0)])
+        # A subnormal span is scaled without overflow; its areas underflow to zero.
+        L = 2.0^-1024
+        @test areas([(0.0, 0.0), (L, 0.0), (0.0, L)]) == zeros(3)
         # The sign of a zero and the order of the points change nothing: the start
         # triangle, and with it the near-line decision, depend only on the point set.
         pz(z) = [(0.0, 0.0), (z, 4096.0), (0.0, 8192.0), (3 / 4096, 4096 + 1 / 256)]

@@ -276,8 +276,9 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   tessellation is actually built — i.e. `density_estimator = :voronoi` or
   `graph_kind = :delaunay`. With `density_estimator = :knn` *and* `graph_kind = :knn`,
   no Voronoi guard runs and duplicates are not rejected. The same tessellation
-  also raises `ArgumentError` for a group on or within about 1e-8 to 1e-7 of its
-  span of one line, or with coordinates out of range (see `VoronoiConfig`).
+  also raises `ArgumentError` for a group of 3 or more points on a straight line
+  or closer to one than about 1e-8 to 1e-7 of its span, or with coordinates out
+  of range (see `VoronoiConfig`).
 - **Per-dataset GMM fit.** With `per_dataset=true` each dataset is fit and
   clustered independently; `(dataset, id)` uniquely identifies a cluster.
 - **GMM-failure fallback.** If the EM fit collapses (variance collapse,

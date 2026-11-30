@@ -156,10 +156,10 @@ _has_coincident(pts) =
 # long thin hull it took seconds. Exactly coincident points are rejected by the
 # callers.
 #
-# Coordinates must be finite and at most 1e150 from the group's center (squares stay
-# finite), and each nonzero coordinate at least 2^-200 once scaled, which is 2^-201 to
-# 2^-200 of the span (the
-# triangulation's predicates multiply four of them); anything else raises
+# Coordinates (converted to Float64 first) must be finite and at most 1e150 from the
+# middle of the group's range on each axis, so every difference stays finite, and each
+# nonzero coordinate at least 2^-200 once scaled, which is 2^-201 to 2^-200 of the span
+# (the triangulation's predicates multiply four of them); anything else raises
 # ArgumentError. Zeros are made +0.0, so the sign of a zero changes nothing.
 #
 # Limit: the cut points are rounded at the scale of the hull, so a cell w wide in a
@@ -170,26 +170,27 @@ _has_coincident(pts) =
 function _voronoi_cell_areas(pts::AbstractVector)
     DT = DelaunayTriangulation
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
+    range_error() = ArgumentError(
+        "Voronoi cells: coordinates must be finite, at most 1e150 from the middle of " *
+        "the group's range on each axis, and either zero or not smaller than about " *
+        "2^-200 of the group's span.")
+    halfspan(v) = ((lo, hi) = extrema(v); hi / 2 - lo / 2)       # halves: no overflow
+    (all(isfinite, xs) && all(isfinite, ys) && halfspan(xs) <= 1e150 &&
+     halfspan(ys) <= 1e150) || throw(range_error())
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
-    range_error() = ArgumentError(
-        "Voronoi cells: coordinates must be finite, at most 1e150 from the group's " *
-        "center, and either zero or not smaller than about 2^-200 of the group's span.")
-    inrange(v) = isfinite(v) && abs(v) <= 1e150
-    all(p -> inrange(p[1]) && inrange(p[2]), local_pts) || throw(range_error())
     xlo, xhi = extrema(first, local_pts); ylo, yhi = extrema(last, local_pts)
-    s = 2.0^(-exponent(max(xhi - xlo, yhi - ylo)))
-    Q = [(x * s + 0.0, y * s + 0.0) for (x, y) in local_pts]   # span in [1, 2); -0.0 -> 0.0
+    e = exponent(max(xhi - xlo, yhi - ylo))       # ldexp, not 2.0^-e: a subnormal span
+    Q = [(ldexp(x, -e) + 0.0, ldexp(y, -e) + 0.0) for (x, y) in local_pts]  # span in [1, 2)
     small_ok(v, q) = v == 0 || abs(q) >= 2.0^-200                # a nonzero v must not vanish
-    (isfinite(s) && all(m -> small_ok(local_pts[m][1], Q[m][1]) &&
-                             small_ok(local_pts[m][2], Q[m][2]), eachindex(Q))) ||
-        throw(range_error())
+    all(m -> small_ok(local_pts[m][1], Q[m][1]) && small_ok(local_pts[m][2], Q[m][2]),
+        eachindex(Q)) || throw(range_error())
     rng = Random.Xoshiro(0)
     order = _wide_start_order(Q, rng)
     abs(AdaptivePredicates.orient2(Q[order[1]], Q[order[2]], Q[order[3]])) / 2 <= 2 * sqrt(eps()) &&
         throw(ArgumentError(
-            "Voronoi cells: the $(length(pts)) points of a group lie on one line, or " *
-            "within about 1e-8 to 1e-7 of their span of one, so their cells cannot be computed."))
+            "Voronoi cells: the $(length(pts)) points of a group lie on a straight line, or " *
+            "closer to one than about 1e-8 to 1e-7 of their span, so their cells cannot be computed."))
     tri = DT.triangulate(Q; insertion_order = order, rng = rng,
                          recompute_representative_points = false)
     # The cells are cut in the same scaled coordinates (scaling by a power of two is
@@ -197,7 +198,7 @@ function _voronoi_cell_areas(pts::AbstractVector)
     # its digits.
     hull = _hull_corners([Q[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
     a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
-    areas = [_clipped_cell_area!(a, b, hull, Q, tri, j) / s / s for j in eachindex(Q)]
+    areas = [ldexp(_clipped_cell_area!(a, b, hull, Q, tri, j), 2e) for j in eachindex(Q)]
     return (areas, tri)
 end
 

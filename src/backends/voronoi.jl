@@ -54,10 +54,12 @@ localizations.
     Groups with fewer than 3 points are tagged all-noise (a tessellation
     requires at least 3 non-collinear points). Groups containing exact-duplicate
     (x,y) coordinate pairs raise `ArgumentError`; deduplicate input
-    localizations before calling `cluster`. So does a group whose points lie on
-    one line, or within about 1e-8 to 1e-7 of their span of one, and a group with
-    coordinates that are not finite, more than 1e150 from the group's center, or
-    nonzero but smaller than about 2^-200 of the group's span.
+    localizations before calling `cluster`. A group of 3 or more points also
+    raises `ArgumentError` when its points lie on a straight line, or closer to
+    one than about 1e-8 to 1e-7 of their span, or when its coordinates (converted
+    to `Float64` first) are not finite, lie more than 1e150 from the middle of the
+    group's range on either axis, or are nonzero but smaller than about 2^-200 of
+    the group's span.
 
 # Example
 ```julia
