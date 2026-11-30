@@ -104,6 +104,12 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # A ring whose first edge is subnormal is still a rectangle, in every rotation.
         r = [(0.0, 0.0), (nextfloat(0.0), 0.0), (1.0, 0.0), (1.0, 0.25), (0.0, 0.25)]
         @test all(SMLMClustering.region_area(build_mask([circshift(r, k)])) == 0.25 for k in 0:4)
+        # The test is scaled first: a collinear ring near 1e154 (its products overflowed)
+        # is still collinear, and a ring near 1e-162 (squared distances underflowed) is not.
+        big_line = [(ldexp(t - 1.5, 513), ldexp(t - 1.51, 513)) for t in (1.5, 1.503, 1.9375, 1.0625)]
+        @test SMLMClustering._collinear(big_line)
+        t = 1.5e-162
+        @test !any(SMLMClustering._collinear(circshift([(t, t), (2t, 2t), (0.0, 2t), (0.0, 0.0)], k)) for k in 0:3)
     end
 
     @testset "cell areas against exact rational cells" begin

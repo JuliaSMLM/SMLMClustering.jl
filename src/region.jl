@@ -39,13 +39,20 @@ end
 
 # True when every vertex of the ring lies on one line, decided exactly
 # (AdaptivePredicates.orient2), so a degenerate ring is recognized whatever its
-# rounded area comes out as. The line is taken through the first vertex and the
-# vertex farthest from it, so a very short first edge cannot underflow the test.
+# rounded area comes out as. The ring is first scaled by a power of two so its
+# largest coordinate is about 1 (exact), so the products in orient2 neither
+# overflow nor underflow, and the line is taken through the first vertex and the
+# vertex farthest from it (largest coordinate difference, no squares), so a very
+# short first edge cannot underflow the test.
 function _collinear(ring::AbstractVector{NTuple{2,Float64}})
-    a = ring[1]
-    b = argmax(v -> (v[1] - a[1])^2 + (v[2] - a[2])^2, ring)
+    m = maximum(v -> max(abs(v[1]), abs(v[2])), ring)
+    m == 0 && return true                                   # every vertex at the origin
+    s = 2.0^(-exponent(m))
+    P = [(v[1] * s, v[2] * s) for v in ring]
+    a = P[1]
+    b = argmax(v -> max(abs(v[1] - a[1]), abs(v[2] - a[2])), P)
     b == a && return true
-    return all(v -> AdaptivePredicates.orient2(a, b, v) == 0, ring)
+    return all(v -> AdaptivePredicates.orient2(a, b, v) == 0, P)
 end
 
 # Split a closed vertex ring into SIMPLE sub-rings at any repeated vertex (a
