@@ -283,19 +283,18 @@ end
 # −Inf if the upper component wins everywhere, +Inf if it never does. Only two
 # identical weighted components (no preference anywhere) give the shared mean.
 #
-# The quadratic is solved in d = x − μ1 (_centered_quadratic), and the boundary
-# is μ1 + d.
+# The quadratic is solved in t = x − c, c the mean of the narrower component
+# (_centered_quadratic), and the boundary is c + t.
 # ----------------------------------------------------------------------------
 function _gaussian_decision_boundary(μ1::Float64, σ²1::Float64, w1::Float64,
                                       μ2::Float64, σ²2::Float64, w2::Float64)
-    A, B, C = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
+    A, B, C, Δ, c = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
     if A == 0
-        # Equal variances: 2g = Bd + C, rising for μ1 < μ2. With equal means too,
+        # Equal variances: 2g = Bt + C, rising for μ1 < μ2. With equal means too,
         # 2g = C everywhere: the heavier component wins everywhere.
-        B != 0 && return μ1 - C / B
+        B != 0 && return c - C / B
         return C > 0 ? -Inf : C < 0 ? Inf : (μ1 + μ2) / 2
     end
-    Δ = B^2 - 4.0 * A * C
     if Δ <= 0
         # No sign change: 2g has the sign of A everywhere (A > 0: upper wins).
         return A > 0 ? -Inf : Inf
@@ -303,24 +302,43 @@ function _gaussian_decision_boundary(μ1::Float64, σ²1::Float64, w1::Float64,
     s = sqrt(Δ)
     # The rising root (−B + s)/(2A); for B > 0 the same root as 2C/(−B − s),
     # which avoids cancellation when the variances are nearly equal.
-    return μ1 + (B > 0 ? 2.0 * C / (-B - s) : (-B + s) / (2.0 * A))
+    return c + (B > 0 ? 2.0 * C / (-B - s) : (-B + s) / (2.0 * A))
 end
 
+# log(a/b) to full relative precision, also when a ≈ b (a − b is then exact).
+_log_ratio(a::Float64, b::Float64) = 0.5 < a / b < 2.0 ? log1p((a - b) / b) : log(a / b)
+
 # ----------------------------------------------------------------------------
-# The quadratic 2g = A x² + B x + C above, rewritten in d = x − μ1 with
-# δ = μ2 − μ1: 2g = A d² + (2δ/σ2²) d + (L − δ²/σ2²), where
-# L = log(σ1²/σ2²) − 2 log(w1/w2). The x form subtracts μ1²/σ1² from μ2²/σ2²,
-# which loses the boundary when the means are nearly equal and the variances
-# small, and turns an exact tangency into a short crossing; the d form uses δ
-# directly. Returns A and the B and C of the d form.
+# The quadratic 2g = A x² + B x + C above, written in t = x − c, c the mean of
+# the narrower component (μ1 when the variances are equal). With δ = μ2 − μ1 and
+# L = log(σ1²/σ2²) − 2 log(w1/w2):
+#   c = μ1:  2g = A t² + (2δ/σ2²) t + (L − δ²/σ2²)
+#   c = μ2:  2g = A t² + (2δ/σ1²) t + (L + δ²/σ1²)
+# and either way the discriminant is Δ = 4(δ²/(σ1²σ2²) − A L).
+# Every coefficient is built from differences of the inputs: A from σ2² − σ1²,
+# the log ratios with log1p near 1, Δ without subtracting B² from 4AC. Squared
+# means are never subtracted. So nearly equal means, variances or weights keep
+# their digits, an exact tangency stays a touch, and Δ cancels only as much as
+# the pair is close to tangent. Returns (A, B, C, Δ, c).
 # ----------------------------------------------------------------------------
 function _centered_quadratic(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
     δ = μ2 - μ1
-    A = 1.0 / σ²1 - 1.0 / σ²2
-    B = 2.0 * δ / σ²2
-    C = log(σ²1 / σ²2) - 2 * log(w1 / w2) - δ^2 / σ²2
-    return A, B, C
+    A = (σ²2 - σ²1) / σ²1 / σ²2
+    L = _log_ratio(σ²1, σ²2) - 2 * _log_ratio(w1, w2)
+    Δ = 4.0 * (δ^2 / σ²1 / σ²2 - A * L)
+    σ²2 < σ²1 && return A, 2.0 * δ / σ²1, L + δ^2 / σ²1, Δ, μ2
+    return A, 2.0 * δ / σ²2, L - δ^2 / σ²2, Δ, μ1
+end
+
+# 2[log(w2 N2) − log(w1 N1)] at x, from the centered quadratic: positive where
+# component 2's weighted density is the higher, with no difference of two
+# separately rounded log densities.
+function _log_odds2(μ1::Float64, σ²1::Float64, w1::Float64,
+                    μ2::Float64, σ²2::Float64, w2::Float64, x::Float64)
+    A, B, C, _, c = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
+    t = x - c
+    return (A * t + B) * t + C
 end
 
 # ----------------------------------------------------------------------------
@@ -331,23 +349,22 @@ end
 # ----------------------------------------------------------------------------
 function _gaussian_crossings(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
-    A, B, C = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
+    A, B, C, Δ, c = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
     if A == 0
-        return B != 0 ? [μ1 - C / B] : Float64[]
+        return B != 0 ? [c - C / B] : Float64[]
     end
-    Δ = B^2 - 4.0 * A * C
     Δ > 0 || return Float64[]
     q = -(B + copysign(sqrt(Δ), B)) / 2
-    return [μ1 + q / A, μ1 + C / q]
+    return [c + q / A, c + C / q]
 end
 
 # Whether component k has the highest weighted density among the components S
 # (ties allowed) on some stretch of positive width in (lo, hi); touching the top
 # at a single point does not count. Between consecutive pairwise crossings the
 # order of the weighted densities is fixed, so testing one point per piece is
-# exact for that.
+# exact for that; each pair is compared by the sign of its log-odds quadratic.
 function _wins_in(k::Int, lo::Float64, hi::Float64, S::Vector{Int}, μ, σ², w)
-    lwd(j, x) = log(w[j]) - log(σ²[j]) / 2 - (x - μ[j])^2 / (2σ²[j])
+    ahead(j, x) = j == k || _log_odds2(μ[j], σ²[j], w[j], μ[k], σ²[k], w[k], x) >= 0
     cuts = Float64[]
     for a in S, c in S
         a < c || continue
@@ -361,8 +378,7 @@ function _wins_in(k::Int, lo::Float64, hi::Float64, S::Vector{Int}, μ, σ², w)
         a < c || continue
         x = isfinite(a) && isfinite(c) ? (a + c) / 2 :
             isfinite(a) ? a + 1 + abs(a) : isfinite(c) ? c - 1 - abs(c) : 0.0
-        lk = lwd(k, x)
-        all(j -> lwd(j, x) <= lk, S) && return true
+        all(j -> ahead(j, x), S) && return true
     end
     return false
 end

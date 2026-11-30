@@ -217,7 +217,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test all(rising)
     end
 
-    @testset "Bayes boundary: nearly equal means, and an exact tangency" begin
+    @testset "Bayes boundary: nearly equal inputs, near and exact tangency" begin
         bnd = SMLMClustering._gaussian_decision_boundary
         # The rising root in 256-bit arithmetic, for reference.
         function ref(m1, v1, w1, m2, v2, w2)
@@ -234,6 +234,18 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # far from the boundary at 3.46044020013.
         p = (3.4604402001386956, 1e-12, 0.49999999999999867, 3.460440200138697, 1e-12, 0.5000000000000013)
         @test abs(bnd(p...) - ref(p...)) < 1e-12
+        # A very narrow, light upper component that wins only within 6e-9 of its mean:
+        # B² and 4AC are both near 4e24 and agree to 1e-16, so subtracting them lost the
+        # two crossings; the discriminant is formed without that subtraction.
+        p = (-1.0, 1.0, 1 - 6.0654e-7, 0.0, 1e-12, 6.0654e-7)
+        @test bnd(p...) ≈ ref(p...) rtol = 1e-9
+        @test length(SMLMClustering._gaussian_crossings(p...)) == 2
+        # Variances one ulp apart (their reciprocals round to the same number) and
+        # weights one ulp apart (their ratio rounds before the log).
+        p = (0.0, 7.0, 0.5, 0.0, nextfloat(7.0), 0.5)
+        @test bnd(p...) ≈ ref(p...) rtol = 1e-12
+        p = (0.0, 1.0, 0.5, eps(1.0), 1.0, prevfloat(0.5))
+        @test abs(bnd(p...) - ref(p...)) <= 4eps(0.5)
         # Equal variances and weights: the boundary is the midpoint, so it lies between
         # the means, however close they are.
         rng = Xoshiro(17)
@@ -348,12 +360,19 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # Unequal variances: every component that some other component is above everywhere
         # gets an empty regime, and the thresholds stay sorted. Oracle: lwn_j - lwn_k is the
         # quadratic a x² + b x + c below; j is above k everywhere iff a > 0 and b² < 4ac.
+        # Computed in 256-bit arithmetic, so the squared means cancel without loss.
         function above_everywhere(j, k, m, v, w)
-            a = 1 / (2v[k]) - 1 / (2v[j])
-            b = m[j] / v[j] - m[k] / v[k]
-            c = log(w[j] / w[k]) - log(v[j] / v[k]) / 2 - m[j]^2 / (2v[j]) + m[k]^2 / (2v[k])
-            return a > 0 && b^2 < 4a * c
+            setprecision(BigFloat, 256) do
+                mj, mk, vj, vk, wj, wk = big.((m[j], m[k], v[j], v[k], w[j], w[k]))
+                a = 1 / (2vk) - 1 / (2vj)
+                b = mj / vj - mk / vk
+                c = log(wj / wk) - log(vj / vk) / 2 - mj^2 / (2vj) + mk^2 / (2vk)
+                a > 0 && b^2 < 4a * c
+            end
         end
+        # The oracle itself: means 1e-9 apart at variances 1e-12 and 4e-12; component 1
+        # is ahead at its own mean, so component 2 is not above it everywhere.
+        @test !above_everywhere(2, 1, [0.1, 0.1 + 1e-9], [1e-12, 4e-12], [1 / 3, 2 / 3])
         rng = Xoshiro(15)
         ok = Bool[]; n_dom = 0
         for _ in 1:500
@@ -396,14 +415,19 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # Brute force: each non-empty regime [t_{k-1}, t_k) holds a point where component k
         # has the highest weighted density among the components `against` (all of them
         # unless told otherwise). Component k wins at a point when every other one is
-        # below it by more than 1e-12, or is identical to it (equal everywhere); a touch
-        # at a single point, equal only to rounding, does not count. The points are a fine
-        # grid plus one probe inside every regime, so a regime off the grid is still checked.
+        # below it or identical to it (equal everywhere). Each point is tried in Float64
+        # with a margin of 1e-12 and, failing that, in 256-bit arithmetic with a margin of
+        # 1e-60: a small real win counts, and a touch at a single point, equal up to
+        # rounding, does not. The points are a fine grid plus one probe inside every
+        # regime, so a regime off the grid is still checked.
         function wins_in_own_regime(m, v, w, t; against = eachindex(m))
             te = [-Inf; t; Inf]
             same(j, k) = m[j] == m[k] && v[j] == v[k] && w[j] == w[k]
-            wins(k, l) = all(j -> l[j] < l[k] - 1e-12 || same(j, k), against)
+            wins(k, l, tol) = all(j -> l[j] < l[k] - tol || same(j, k), against)
             ld(x) = [lwn(x, m[j], v[j], w[j]) for j in eachindex(m)]
+            ldbig(x) = setprecision(BigFloat, 256) do
+                [lwn(big(x), big(m[j]), big(v[j]), big(w[j])) for j in eachindex(m)]
+            end
             grid = range(minimum(m .- 12 .* sqrt.(v)), maximum(m .+ 12 .* sqrt.(v)); length = 20001)
             L = [ld(x) for x in grid]
             return all(eachindex(m)) do k
@@ -411,18 +435,26 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
                 a < b || return true                                   # empty regime
                 probe = isfinite(a) && isfinite(b) ? (a + b) / 2 :
                         isfinite(a) ? a + 1 + abs(a) : isfinite(b) ? b - 1 - abs(b) : 0.0
-                any(i -> a <= grid[i] < b && wins(k, L[i]), eachindex(grid)) || wins(k, ld(probe))
+                inside = [i for i in eachindex(grid) if a <= grid[i] < b]
+                any(i -> wins(k, L[i], 1e-12), inside) || wins(k, ld(probe), 1e-12) ||
+                    any(i -> wins(k, ldbig(grid[i]), big(1e-60)), inside) ||
+                    wins(k, ldbig(probe), big(1e-60))
             end
         end
         # The oracle itself: a regime entirely off the grid is still checked (component 1 is
         # below component 2 everywhere, so a cut at -100 must fail), a tie between
-        # identical components counts as winning, and a single-point touch does not.
+        # identical components counts as winning, a single-point touch does not, and a
+        # narrow component ahead by 5e-13 at 0 (and on a short stretch around it) does.
         mT, vT, wT = [0.0, 1.0], [0.01, 1.0], [0.001, 0.999]
         @test !wins_in_own_regime(mT, vT, wT, [-100.0])
         @test thr((means = mT, vars = vT, weights = wT)) == [-Inf]
         fI = (means = [1.0, 1.0], vars = [1.0, 1.0], weights = [0.5, 0.5])
         @test wins_in_own_regime(fI.means, fI.vars, fI.weights, thr(fI))
         @test !wins_in_own_regime([0.0, 0.0], [1.0, 4.0], [1.0, 2.0], [1.0])
+        fS = (means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1 + 5e-13, 2.0])
+        tS = thr(fS)
+        @test only(tS) > 0
+        @test wins_in_own_regime(fS.means, fS.vars, fS.weights, tS)
         # Touching the top at a single point is not winning: the narrow component equals
         # the broad one only at 0 and is below it everywhere else, so it gets no regime.
         @test thr((means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1.0, 2.0])) == [-Inf]
@@ -514,7 +546,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         end
     end
 
-    @testset "calibrate_regime_thresholds: two pairs whose densities differ in the 7th digit" begin
+    @testset "calibrate_regime_thresholds: nearly equal densities" begin
         # Two pairs 0.1 µm and 0.10000001 µm apart: with density_k = 1 the pairs'
         # log-densities differ by 2e-7, the fit puts its two means almost on top of each
         # other at a tiny variance, and its boundary must still split the pairs. Before,
@@ -523,6 +555,17 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
         lr = SMLMClustering._log_density_values(smld, :knn, 1)
         @test length(thr) == 1
+        @test count(<(thr[1]), lr) == 2
+        # Four pairs at spacings 0.125, 1, 1 + 4e-16 and 10 µm: the fit's two components
+        # agree to rounding, and the upper one leads by about 1e-15 in log density far
+        # out. Comparing separately rounded log densities removed it and returned Inf;
+        # the comparison now uses the pair's log-odds quadratic, and the boundary is the
+        # fit's own, at -1.16628667698, with two emitters below it.
+        r = [0.125, 1.0, 1.0000000000000004, 10.0]
+        smld = _make_2d_smld(vcat([[(0.0, 100.0i, 1), (r[i], 100.0i, 1)] for i in 1:4]...))
+        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
+        lr = SMLMClustering._log_density_values(smld, :knn, 1)
+        @test thr[1] ≈ -1.16628667698 rtol = 1e-9
         @test count(<(thr[1]), lr) == 2
     end
 
