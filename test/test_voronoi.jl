@@ -220,7 +220,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test areas(pz(-0.0)) == areas(pz(0.0))
         @test relerr(pz(0.0)) < 1e-12
         q = pz(0.0)
-        @test areas(q[[3, 1, 4, 2]]) == areas(q)[[3, 1, 4, 2]]
+        @test areas(q[[3, 1, 4, 2]]) ≈ areas(q)[[3, 1, 4, 2]] rtol = 1e-12   # cut order may differ
         # Points on hull edges are dropped from the polygon that is cut; the cells stay.
         @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
               [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
