@@ -288,11 +288,13 @@ end
 # ----------------------------------------------------------------------------
 function _gaussian_decision_boundary(μ1::Float64, σ²1::Float64, w1::Float64,
                                       μ2::Float64, σ²2::Float64, w2::Float64)
-    A, B, C, Δ, c = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
+    A, B, C, Δ, c, L = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
     if A == 0
-        # Equal variances: 2g = Bt + C, rising for μ1 < μ2. With equal means too,
-        # 2g = C everywhere: the heavier component wins everywhere.
-        B != 0 && return c - C / B
+        # Equal variances: 2g = Bt + C, rising for μ1 < μ2, with its root at the
+        # midpoint shifted by the weights (exactly the midpoint for equal weights).
+        # With equal means too, 2g = C everywhere: the heavier component wins
+        # everywhere.
+        B != 0 && return _equal_variance_root(μ1, μ2, σ²1, L)
         return C > 0 ? -Inf : C < 0 ? Inf : (μ1 + μ2) / 2
     end
     if Δ <= 0
@@ -305,18 +307,29 @@ function _gaussian_decision_boundary(μ1::Float64, σ²1::Float64, w1::Float64,
     return c + (B > 0 ? 2.0 * C / (-B - s) : (-B + s) / (2.0 * A))
 end
 
+# The root of the equal-variance line 2g = (2δ/σ²)(x − μ1) + L − δ²/σ²:
+# (μ1 + μ2)/2 − L σ²/(2δ), exactly the midpoint when L = 0.
+_equal_variance_root(μ1::Float64, μ2::Float64, σ²::Float64, L::Float64) =
+    (μ1 + μ2) / 2 - L * σ² / (2 * (μ2 - μ1))
+
 # log(a/b) to full relative precision, also when a ≈ b (a − b is then exact).
 _log_ratio(a::Float64, b::Float64) = 0.5 < a / b < 2.0 ? log1p((a - b) / b) : log(a / b)
 
-# log(σ1²/σ2²) − 2 log(w1/w2) = log(r), r = σ1² w2² / (σ2² w1²) formed exactly as a
-# rational: exactly 0 when r = 1, and otherwise of the right sign, however close r
-# is to 1.
+# L = log(σ1²/σ2²) − 2 log(w1/w2) = log(r), r = σ1² w2² / (σ2² w1²). Two separately
+# rounded logs carry an error of the size of the logs, larger than L when they
+# nearly cancel. So r − 1 = n/d is formed exactly in integers (Float64 values are
+# exact rationals): L is exactly 0 when r = 1, and for |r − 1| < 1/2 it is log1p
+# of n/d converted with integer arithmetic only (no BigFloat, whose precision is
+# a global setting). Otherwise |L| > log 1.5 and the two Float64 log ratios are
+# accurate to the last digits of L, with no overflow at extreme ratios.
 function _log_ratio_exact(σ²1::Float64, σ²2::Float64, w1::Float64, w2::Float64)
     q(x) = Rational{BigInt}(x)
     r = q(σ²1) * q(w2)^2 / (q(σ²2) * q(w1)^2)
-    r == 1 && return 0.0
-    x = Float64(r - 1)
-    return x > -0.5 ? log1p(x) : log(Float64(r))
+    n, d = numerator(r) - denominator(r), denominator(r)
+    n == 0 && return 0.0
+    2 * abs(n) < d || return _log_ratio(σ²1, σ²2) - 2 * _log_ratio(w1, w2)
+    k = ndigits(d; base = 2) - ndigits(n; base = 2) + 64      # quotient of 64+ bits
+    return log1p(ldexp(Float64((n << k) ÷ d), -k))
 end
 
 # ----------------------------------------------------------------------------
@@ -327,27 +340,25 @@ end
 #   c = μ2:  2g = A t² + (2δ/σ1²) t + (L + δ²/σ1²)
 # and either way the discriminant is Δ = 4(δ²/(σ1²σ2²) − A L).
 # Every coefficient is built from differences of the inputs: A from σ2² − σ1²,
-# the log ratios with log1p near 1, Δ without subtracting B² from 4AC. Squared
-# means are never subtracted. So nearly equal means, variances or weights keep
-# their digits, and Δ cancels only as much as the pair is close to tangent.
+# L from the exact ratio (_log_ratio_exact), Δ without subtracting B² from 4AC.
+# Squared means are never subtracted. So nearly equal means, variances or
+# weights keep their digits, and Δ cancels only as much as the pair is close to
+# tangent.
 #
 # An exact tangency needs δ = 0: otherwise Δ = 0 would need A ≠ 0 and
 # L = δ²/(σ1² σ2² A), a nonzero rational number, while L = log(r) with r
-# rational is irrational unless r = 1. At δ = 0 the pair
-# touches exactly when r = σ1² w2² / (σ2² w1²) is 1, and the sign of L decides
-# whether the two cross at all. Two rounded log ratios can get that sign wrong,
-# so there r is formed exactly (Float64 values are exact rationals) and L is its
-# log. Returns (A, B, C, Δ, c).
+# rational is irrational unless r = 1. At δ = 0 the pair touches exactly when
+# r = 1, where L is exactly 0. The variances come from the fit, floored at 1e-12,
+# so the coefficients stay finite. Returns (A, B, C, Δ, c, L).
 # ----------------------------------------------------------------------------
 function _centered_quadratic(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
     δ = μ2 - μ1
     A = (σ²2 - σ²1) / σ²1 / σ²2
-    L = δ == 0 ? _log_ratio_exact(σ²1, σ²2, w1, w2) :
-                 _log_ratio(σ²1, σ²2) - 2 * _log_ratio(w1, w2)
+    L = _log_ratio_exact(σ²1, σ²2, w1, w2)
     Δ = 4.0 * (δ^2 / σ²1 / σ²2 - A * L)
-    σ²2 < σ²1 && return A, 2.0 * δ / σ²1, L + δ^2 / σ²1, Δ, μ2
-    return A, 2.0 * δ / σ²2, L - δ^2 / σ²2, Δ, μ1
+    σ²2 < σ²1 && return A, 2.0 * δ / σ²1, L + δ^2 / σ²1, Δ, μ2, L
+    return A, 2.0 * δ / σ²2, L - δ^2 / σ²2, Δ, μ1, L
 end
 
 # 2[log(w2 N2) − log(w1 N1)] at x, from the centered quadratic: positive where
@@ -355,7 +366,7 @@ end
 # separately rounded log densities.
 function _log_odds2(μ1::Float64, σ²1::Float64, w1::Float64,
                     μ2::Float64, σ²2::Float64, w2::Float64, x::Float64)
-    A, B, C, _, c = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
+    A, B, C, _, c, _ = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
     t = x - c
     return (A * t + B) * t + C
 end
@@ -368,9 +379,9 @@ end
 # ----------------------------------------------------------------------------
 function _gaussian_crossings(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
-    A, B, C, Δ, c = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
+    A, B, C, Δ, c, L = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
     if A == 0
-        return B != 0 ? [c - C / B] : Float64[]
+        return B != 0 ? [_equal_variance_root(μ1, μ2, σ²1, L)] : Float64[]
     end
     Δ > 0 || return Float64[]
     q = -(B + copysign(sqrt(Δ), B)) / 2
@@ -611,11 +622,14 @@ each regime is one interval of log-density, in that order.
    gives it. Ties count as highest; touching the top at a single point does not.
 
 Precision: boundaries and comparisons are computed from differences of the
-fitted means, variances and weights, so nearly equal values keep their digits.
-An exact touch (possible only between two components with equal means, one
-narrower and lighter with the same weighted peak) is recognized exactly. A
-component that leads another by less than floating-point rounding, about 1e-15
-in log density, may be ranked either way.
+fitted means and variances and from the exact ratio of the variances and
+weights, so nearly equal values keep their digits and each threshold is the
+fit's boundary to within a few rounding errors. An exact touch (possible only
+between two components with equal means, one narrower and lighter with the same
+weighted peak) is recognized exactly. Only a pair that comes within rounding
+error of touching, without touching, or a component that wins only on a stretch
+narrower than the spacing of floating-point values at the means, may be ranked
+either way.
 
 So every non-empty regime contains a stretch where its component has the
 highest weighted density among the components not removed. A removed or dropped

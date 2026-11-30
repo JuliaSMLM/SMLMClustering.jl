@@ -246,17 +246,32 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test bnd(p...) ≈ ref(p...) rtol = 1e-12
         p = (0.0, 1.0, 0.5, eps(1.0), 1.0, prevfloat(0.5))
         @test abs(bnd(p...) - ref(p...)) <= 4eps(0.5)
-        # Equal variances and weights: the boundary is the midpoint, so it lies between
-        # the means, however close they are.
+        # Equal variances and weights: the boundary is exactly the midpoint, however
+        # close the means are and however far apart.
         rng = Xoshiro(17)
-        between = Bool[]
+        midpoint = Bool[]
         for _ in 1:2000
-            m1 = 1 + 9 * rand(rng); m2 = m1 + rand(rng, 1:1000) * eps(m1)
+            m1 = 1 + 9 * rand(rng)
+            m2 = m1 + (rand(rng) < 0.5 ? rand(rng, 1:1000) * eps(m1) : 3 * rand(rng))
             v = 10.0^(-14 + 10 * rand(rng))
-            t = bnd(m1, v, 0.5, m2, v, 0.5)
-            push!(between, m1 <= t <= m2)
+            push!(midpoint, bnd(m1, v, 0.5, m2, v, 0.5) == (m1 + m2) / 2)
         end
-        @test all(between)
+        @test all(midpoint)
+        # Two log ratios near 32 that cancel: the broad component leads the narrow one by
+        # at least 2.2e-15 everywhere, less than the rounding error of either log, so the
+        # ratio is taken exactly; the narrow component gets no regime.
+        f = (means = [0.0, eps(1.0)], vars = [1e-12, 100.0], weights = [9.999999000000078e-8, 0.99999990000001])
+        @test SMLMClustering._regime_thresholds(f) == [-Inf]
+        # A variance-and-weight ratio beyond floatmax (weight 1e-200) with a finite log:
+        # the broad, light component still wins beyond ±35.07.
+        p = (0.0, 4.0, 1e-200, 0.0, 1.0, 1.0)
+        @test bnd(p...) ≈ -35.06984139416161 rtol = 1e-12
+        @test sort(SMLMClustering._gaussian_crossings(p...)) ≈ [-35.06984139416161, 35.06984139416161] rtol = 1e-12
+        p = (0.0, 1.0, 1e-150, 0.0, 1e-12, 1.0)
+        @test bnd(p...) ≈ -2.6803107077629275e-5 rtol = 1e-12
+        # L near 0 must not depend on the global BigFloat precision.
+        L = SMLMClustering._log_ratio_exact(1.0, 1.0 + 1e-9, 0.5, 0.5 + 1e-9)
+        @test setprecision(() -> SMLMClustering._log_ratio_exact(1.0, 1.0 + 1e-9, 0.5, 0.5 + 1e-9), BigFloat, 2) == L
         # Equal means, the narrow component's weighted peak exactly equal to the broad
         # one's: it touches the top at the mean only, so the broad component wins
         # everywhere and the narrow one gets no regime (-Inf when the narrow one is the
@@ -472,8 +487,9 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # below it or identical to it (equal everywhere). Each point is tried in Float64
         # with a margin of 1e-12 and, failing that, in 256-bit arithmetic with a margin of
         # 1e-60: a small real win counts, and a touch at a single point, equal up to
-        # rounding, does not. The points are a fine grid plus one probe inside every
-        # regime, so a regime off the grid is still checked.
+        # rounding, does not. The points are a fine grid, one probe inside every regime
+        # (so a regime off the grid is still checked), and every component mean inside
+        # the regime (so a very narrow component's win between grid points is seen).
         function wins_in_own_regime(m, v, w, t; against = eachindex(m))
             te = [-Inf; t; Inf]
             same(j, k) = m[j] == m[k] && v[j] == v[k] && w[j] == w[k]
@@ -490,9 +506,10 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
                 probe = isfinite(a) && isfinite(b) ? (a + b) / 2 :
                         isfinite(a) ? a + 1 + abs(a) : isfinite(b) ? b - 1 - abs(b) : 0.0
                 inside = [i for i in eachindex(grid) if a <= grid[i] < b]
-                any(i -> wins(k, L[i], 1e-12), inside) || wins(k, ld(probe), 1e-12) ||
+                probes = [probe; [m[j] for j in eachindex(m) if a <= m[j] < b]]
+                any(i -> wins(k, L[i], 1e-12), inside) || any(x -> wins(k, ld(x), 1e-12), probes) ||
                     any(i -> wins(k, ldbig(grid[i]), big(1e-60)), inside) ||
-                    wins(k, ldbig(probe), big(1e-60))
+                    any(x -> wins(k, ldbig(x), big(1e-60)), probes)
             end
         end
         # The oracle itself: a regime entirely off the grid is still checked (component 1 is
@@ -504,11 +521,16 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test thr((means = mT, vars = vT, weights = wT)) == [-Inf]
         fI = (means = [1.0, 1.0], vars = [1.0, 1.0], weights = [0.5, 0.5])
         @test wins_in_own_regime(fI.means, fI.vars, fI.weights, thr(fI))
+        @test thr(fI) == [1.0]                   # ties count: both keep a regime
         @test !wins_in_own_regime([0.0, 0.0], [1.0, 4.0], [1.0, 2.0], [1.0])
         fS = (means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1 + 5e-13, 2.0])
         tS = thr(fS)
         @test only(tS) > 0
         @test wins_in_own_regime(fS.means, fS.vars, fS.weights, tS)
+        # A component of variance 1e-12 wins only within 5.4e-6 of its mean, between grid
+        # points; the probe at its mean sees it.
+        fN = (means = [0.0, 1.0], vars = [1e-12, 1.0], weights = [0.5, 0.5])
+        @test wins_in_own_regime(fN.means, fN.vars, fN.weights, thr(fN))
         # Touching the top at a single point is not winning: the narrow component equals
         # the broad one only at 0 and is below it everywhere else, so it gets no regime.
         @test thr((means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1.0, 2.0])) == [-Inf]
@@ -621,6 +643,14 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         lr = SMLMClustering._log_density_values(smld, :knn, 1)
         @test thr[1] ≈ -1.16628667698 rtol = 1e-9
         @test count(<(thr[1]), lr) == 2
+        # Four pairs at 0.1, 0.125, 0.3 and 0.375 µm: the fit has equal variances and
+        # equal weights, so its boundary is exactly the midpoint of its means.
+        r = [0.1, 0.125, 0.3, 0.375]
+        smld = _make_2d_smld(vcat([[(0.0, 10.0i, 1), (r[i], 10.0i, 1)] for i in 1:4]...))
+        fit = calibrate_regime_gaussians(smld; n_regimes = 2, density_k = 1)
+        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
+        @test fit.vars[1] == fit.vars[2] && fit.weights[1] == fit.weights[2]
+        @test thr[1] == (fit.means[1] + fit.means[2]) / 2
     end
 
     @testset "cluster with infinite and repeated thresholds" begin
