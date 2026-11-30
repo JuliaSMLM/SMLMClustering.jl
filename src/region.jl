@@ -54,7 +54,9 @@ end
 #   decides (nonzero);
 # - a zero is exact when every coordinate and every coordinate difference it uses is
 #   zero or between 2^-400 and 2^500, since then its products and their error terms
-#   stay between about 2^-904 and 2^1000 (localization coordinates always qualify);
+#   stay between about 2^-904 and 2^1000 and are multiples of 2^-1008, far above the
+#   subnormal step 2^-1074, so nothing overflows or is rounded away (localization
+#   coordinates always qualify);
 # - anything else (a tiny or non-finite result, or a zero at extreme range) is
 #   decided in exact rational arithmetic.
 function _orient_is_zero(a::NTuple{2,Float64}, b::NTuple{2,Float64}, c::NTuple{2,Float64})

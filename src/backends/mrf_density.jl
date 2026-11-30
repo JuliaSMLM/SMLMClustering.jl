@@ -102,6 +102,9 @@ patch-interior detection at the cost of some boundary blur. Default
   `density_estimator=:voronoi`); `:knn` builds a symmetrized k-NN graph
   (uses `graph_k`). When `density_estimator=:knn` AND `graph_kind=:delaunay`,
   a Delaunay triangulation is still computed to produce the neighbor graph.
+  Either way the tessellation raises `ArgumentError` on the inputs
+  `VoronoiConfig` rejects: duplicate `(x, y)` coordinates, a group on or within
+  about 1e-8 to 1e-7 of its span of one line, or coordinates out of range.
 - `graph_k::Int = 8`: k for the kNN graph when `graph_kind=:knn`. Ignored
   for `:delaunay`.
 - `inference::Symbol = :icm`: MRF inference algorithm. Only `:icm`
@@ -714,6 +717,10 @@ the lower regime and `-Inf` puts every emitter in the upper one.
 - `ArgumentError` if `n_regimes < 2`, `density_estimator` is unknown,
   `density_k < 1`, or the calibration SMLD has fewer valid emitters than
   `n_regimes` (after filtering NaN densities).
+- `ArgumentError` from the Voronoi density (`density_estimator = :voronoi`) if
+  the calibration SMLD has duplicate `(x, y)` coordinates, lies on or within
+  about 1e-8 to 1e-7 of its span of one line, or has coordinates out of range
+  (see `VoronoiConfig`).
 - `ErrorException` if the GMM fit fails (variance collapse, all-equal
   densities). Try a different calibration ROI or fewer regimes.
 

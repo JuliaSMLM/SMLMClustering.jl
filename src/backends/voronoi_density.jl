@@ -56,6 +56,10 @@ Configuration for the per-emitter Voronoi-density spatial-statistic backend.
 - Group with exact-duplicate `(x, y)` coordinates: `ArgumentError` raised
   before triangulation (mirrors `VoronoiConfig`'s guard — duplicate
   coordinates are a boundary-input issue, not a data-shape edge case).
+- Group whose points lie on one line, or within about 1e-8 to 1e-7 of their
+  span of one, or with coordinates that are not finite, more than 1e150 from
+  the group's center, or nonzero but smaller than about 2^-200 of the group's
+  span: `ArgumentError`, as in `VoronoiConfig`.
 
 # Example
 ```julia

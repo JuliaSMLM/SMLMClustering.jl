@@ -86,6 +86,8 @@ end
 # - n < 3: returns `(fill(NaN, n), nothing)` — no tessellation possible.
 # - duplicate (x,y): raises `ArgumentError` before triangulation (mirrors
 #   `VoronoiConfig`'s guard: coincident generators have no cell between them).
+# - points on or near one line, or coordinates out of range: `ArgumentError` from
+#   `_voronoi_cell_areas` (below).
 # - 3D not supported here; this helper is 2D-only (DelaunayTriangulation.jl
 #   limitation, V7). Callers must validate `use_3d == false` upstream.
 #
