@@ -77,8 +77,10 @@ Coordinates, converted to `Float64`, must be finite and at most 1e150 from the
 middle of the group's range on each axis (`x`, `y`, and `z` with
 `use_3d = true`): otherwise a backend raises `ArgumentError` when it reads the
 coordinates of its group (a group too small for the backend can be skipped
-without being read). Distances below about 1e-150 µm are not resolved: their
-squares underflow in the neighbor searches, so they count as zero.
+without being read). Lengths below about 1e-150 µm (distances, and the sizes
+of groups, cells and region polygons) are not resolved: their squares and
+products underflow, so results that depend on them are unspecified (a distance
+can count as zero, a statistic can be `NaN`).
 
 Dispatch on `AbstractClusterConfig` alone has no implementation —
 concrete backends supply a method specialized on their own config type.

@@ -175,6 +175,8 @@ struct _DummyClusterCfg <: AbstractClusterConfig end
         @test all(k -> h3(2.0^k) == h3(1.0), (-500, -300, 300, 495))
         # The KDE raster refuses a non-finite or huge field of view with a clear error.
         @test_throws ArgumentError classify_emitters(x, y, KdeValleyConfig(); fov_um = (0.0, Inf, 0.0, 1.0))
+        @test_throws ArgumentError classify_emitters(x, y, KdeValleyConfig(footprint_bin_um = Inf);
+                                                     fov_um = (-1.0, 1.32, -1.0, 1.32))
         xf = copy(x); xf[1] = 1e19        # the raster spans the data within the field of view
         @test_throws ArgumentError classify_emitters(xf, y, KdeValleyConfig(); fov_um = (0.0, 1e20, 0.0, 1.0))
         # The private HDBSCAN core still takes a matrix view.

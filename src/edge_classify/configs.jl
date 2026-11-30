@@ -107,7 +107,8 @@ function validate(c::KdeValleyConfig)
     c.valley_nbins > 1 || throw(ArgumentError("valley_nbins must be > 1; got $(c.valley_nbins)"))
     (0 <= c.valley_floorfrac <= 1) || throw(ArgumentError("valley_floorfrac must be in [0,1]; got $(c.valley_floorfrac)"))
     c.valley_smooth >= 0 || throw(ArgumentError("valley_smooth must be >= 0; got $(c.valley_smooth)"))
-    c.footprint_bin_um > 0 || throw(ArgumentError("footprint_bin_um must be > 0; got $(c.footprint_bin_um)"))
+    (isfinite(c.footprint_bin_um) && c.footprint_bin_um > 0) ||
+        throw(ArgumentError("footprint_bin_um must be finite and > 0; got $(c.footprint_bin_um)"))
     c.footprint_closing_px >= 0 || throw(ArgumentError("footprint_closing_px must be >= 0; got $(c.footprint_closing_px)"))
     return nothing
 end

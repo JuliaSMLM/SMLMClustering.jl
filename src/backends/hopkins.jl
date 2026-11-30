@@ -20,7 +20,7 @@
 
 """
     HopkinsConfig(; n_samples=20, random_repeats=1, seed=nothing,
-                    use_3d=false, per_dataset=true)
+                    use_3d=false, per_dataset=true, region=nothing)
 
 Configuration for the Hopkins-statistic spatial-randomness test.
 
@@ -57,10 +57,10 @@ Repeats are averaged.
   polygon at `smld.metadata["edge_outer_polygon"]` (both written by
   `classify_emitters` — the pipeline channel); `Dict(dataset_id => polygon)` →
   one polygon per dataset (`per_dataset = true`). Incompatible with `use_3d = true`.
-  Every polygon and ring needs at least 3 finite vertices, and the region's bounding
-  box and the data must together meet the coordinate rule of
-  [`cluster_statistics`](@ref) (finite, at most 1e150 from the middle of their range
-  on each axis); otherwise `ArgumentError`.
+  Every polygon and ring needs at least 3 finite vertices, and whenever a group is
+  sampled (one too small returns `NaN` first) the region's bounding box and the data
+  must together meet the coordinate rule of [`cluster_statistics`](@ref) (finite, at
+  most 1e150 from the middle of their range on each axis); otherwise `ArgumentError`.
 
 # Interpretation
 - `H ≈ 0.5`: data is consistent with uniform spatial randomness (Poisson)
