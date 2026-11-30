@@ -49,13 +49,21 @@ function _collinear(ring::AbstractVector{NTuple{2,Float64}})
 end
 
 # Whether orient2(a, b, c) is exactly zero, for any finite coordinates.
-# AdaptivePredicates.orient2 is exact unless its products overflow or underflow; a
-# finite result of magnitude at least 2^-900 cannot come from those, so it decides
-# (nonzero). A zero, tiny or non-finite result is checked in exact rational
-# arithmetic, which ordinary rings reach only at vertices that are on the line.
+# AdaptivePredicates.orient2 is exact unless its products overflow or underflow:
+# - a finite result of magnitude at least 2^-900 cannot come from those, so it
+#   decides (nonzero);
+# - a zero is exact when every coordinate and every coordinate difference it uses is
+#   zero or between 2^-400 and 2^500, since then its products and their error terms
+#   stay between about 2^-904 and 2^1000 (localization coordinates always qualify);
+# - anything else (a tiny or non-finite result, or a zero at extreme range) is
+#   decided in exact rational arithmetic.
 function _orient_is_zero(a::NTuple{2,Float64}, b::NTuple{2,Float64}, c::NTuple{2,Float64})
+    (c == a || c == b) && return true
     o = AdaptivePredicates.orient2(a, b, c)
     isfinite(o) && abs(o) >= 2.0^-900 && return false
+    safe(v) = v == 0 || 2.0^-400 <= abs(v) <= 2.0^500
+    o == 0 && all(safe, (a[1], a[2], b[1], b[2], c[1], c[2],
+                         a[1] - c[1], a[2] - c[2], b[1] - c[1], b[2] - c[2])) && return true
     R(x) = Rational{BigInt}(x)
     return (R(b[1]) - R(a[1])) * (R(c[2]) - R(a[2])) == (R(b[2]) - R(a[2])) * (R(c[1]) - R(a[1]))
 end

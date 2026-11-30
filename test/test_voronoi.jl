@@ -119,6 +119,10 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test all(SMLMClustering.region_area(build_mask([circshift(tri1, k)])) == 1.0 for k in 0:2)
         wide_line = [(ldexp(t, 543), ldexp(1 + 9t, -461)) for t in (-2.0^-24, 27 * 2.0^-14, 27 * 2.0^-49)]
         @test all(SMLMClustering._collinear(circshift(wide_line, k)) for k in 0:2)
+        # orient2 returns a tiny nonzero (nextfloat(0.0)) on this exactly collinear ring:
+        # the exact check, not that rounded value, must decide.
+        tiny_line = [(ldexp(t, 10), ldexp(1 + 9t, -994)) for t in (-2.0^-24, 27 * 2.0^-14, 27 * 2.0^-49)]
+        @test all(SMLMClustering._collinear(circshift(tiny_line, k)) for k in 0:2)
     end
 
     @testset "cell areas against exact rational cells" begin
