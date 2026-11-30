@@ -180,7 +180,9 @@ function _voronoi_cell_areas(pts::AbstractVector)
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
     xlo, xhi = extrema(first, local_pts); ylo, yhi = extrema(last, local_pts)
-    e = exponent(max(xhi - xlo, yhi - ylo))       # ldexp, not 2.0^-e: a subnormal span
+    # Scale by 2^-e with ldexp (2.0^-e overflows for a subnormal span); exact, since an
+    # accepted nonzero coordinate stays far above the subnormal range.
+    e = exponent(max(xhi - xlo, yhi - ylo))
     Q = [(ldexp(x, -e) + 0.0, ldexp(y, -e) + 0.0) for (x, y) in local_pts]  # span in [1, 2)
     small_ok(v, q) = v == 0 || abs(q) >= 2.0^-200                # a nonzero v must not vanish
     all(m -> small_ok(local_pts[m][1], Q[m][1]) && small_ok(local_pts[m][2], Q[m][2]),
@@ -198,7 +200,11 @@ function _voronoi_cell_areas(pts::AbstractVector)
     # its digits.
     hull = _hull_corners([Q[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
     a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
-    areas = [ldexp(_clipped_cell_area!(a, b, hull, Q, tri, j), 2e) for j in eachindex(Q)]
+    # Areas are scaled back by dividing by s twice, not with ldexp, whose subnormal
+    # results are not always correctly rounded; s is Inf for a subnormal span, whose
+    # areas round to 0.0 anyway.
+    s = 2.0^(-e)
+    areas = [_clipped_cell_area!(a, b, hull, Q, tri, j) / s / s for j in eachindex(Q)]
     return (areas, tri)
 end
 
