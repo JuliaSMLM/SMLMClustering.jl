@@ -328,8 +328,10 @@ end
 # BigFloat, whose precision is a global setting): L is exactly 0 when r = 1; for
 # |r − 1| < 1/2 it is log1p of (N − D)/D; otherwise r = f·2^e with f in (1/2, 2)
 # and L = log f + e log 2, which cannot overflow. Either way L carries an error
-# of a few units in its last place.
+# of a few units in its last place. Equal variances and weights give r = 1
+# without the integer arithmetic.
 function _log_ratio_exact(σ²1::Float64, σ²2::Float64, w1::Float64, w2::Float64)
+    σ²1 == σ²2 && w1 == w2 && return 0.0
     q(x) = Rational{BigInt}(x)
     r = q(σ²1) * q(w2)^2 / (q(σ²2) * q(w1)^2)
     N, D = numerator(r), denominator(r)
@@ -494,8 +496,8 @@ function _regime_thresholds(fit)
     # Rule 1: j is removed if some i is above it everywhere (pairwise boundary +Inf
     # with a lower i, −Inf with an upper one). Only a component at least as broad
     # can be above another everywhere, so candidates are tried broadest first,
-    # which finds a dominator in one or two pairs; the result does not depend on
-    # the order. Dominance is antisymmetric and transitive, so some component
+    # which usually reaches a dominator early; the result does not depend on the
+    # order. Dominance is antisymmetric and transitive, so some component
     # survives; the guard covers rounding at a near-tangent pair.
     above(i, j) = i < j ? b(i, j) == Inf : b(j, i) == -Inf
     by_breadth = sortperm(σ²; rev = true)
