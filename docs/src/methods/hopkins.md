@@ -57,12 +57,12 @@ independent repeats.
 
 | field | default | unit | meaning |
 |---|---|---|---|
-| `n_samples` | `20` | — | number of reference / sampled points $m$ per repeat; if it exceeds a group's point count, that group returns `NaN` (not an error) |
+| `n_samples` | `20` | — | number of reference / sampled points $m$ per repeat; if it exceeds a group's point count, that group returns `NaN` (not an error, as long as the coordinates are valid: finite and at most 1e150 from the middle of their range on each axis; otherwise `ArgumentError`) |
 | `random_repeats` | `1` | — | number of independent repeats to average; higher reduces variance at linear cost |
 | `seed` | `nothing` | — | when set (`Int`), seeds an internal `Xoshiro` for reproducibility; when `nothing`, uses the global RNG |
 | `use_3d` | `false` | — | include the z-coordinate and use $d = 3$ in the formula |
 | `per_dataset` | `true` | — | when `true`, compute Hopkins per dataset and report the across-dataset mean as `statistic`; when `false`, pool all emitters into a single $H$ |
-| `region` | `nothing` | — | observation window for the uniform **reference** points (2D). `nothing` = data bounding box; a polygon `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; `:metadata` = read `smld.metadata["edge_outer_polygon"]` (written by `classify_emitters`); `Dict(dataset_id => polygon)` = per dataset. Incompatible with `use_3d = true` |
+| `region` | `nothing` | — | observation window for the uniform **reference** points (2D). `nothing` = data bounding box; a polygon `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; a multi-cell mask `Vector{CellPolygon}` = inside its cells, outside their holes; `:metadata` = read `smld.metadata["edge_cells"]`, or failing that `smld.metadata["edge_outer_polygon"]` (written by `classify_emitters`); `Dict(dataset_id => polygon)` = per dataset. Every polygon and ring needs at least 3 finite vertices, and whenever a group is sampled (one too small returns `NaN` first) the region's bounding box and the data must together be finite and at most 1e150 from the middle of their range on each axis (`ArgumentError` otherwise). Incompatible with `use_3d = true` |
 
 Validated at dispatch entry: `n_samples ≥ 1` and `random_repeats ≥ 1`, else an
 `ArgumentError` is raised.
@@ -108,7 +108,9 @@ Reading the value:
 | $\to 1.0$ | strong clustering tendency |
 | $\to 0.0$ | regular / lattice-like (anti-clustering, even spacing) |
 
-**Edge cases** return `NaN` for the affected group rather than erroring:
+**Edge cases** return `NaN` for the affected group rather than erroring (a group
+whose coordinates break the package's coordinate rule, NaN, Inf or more than 1e150
+from the middle of their range, raises `ArgumentError` instead, whatever its size):
 
 - an **empty group** (no emitters in that dataset),
 - **`n_samples > n_points`** for the group (or fewer than 2 points),
@@ -125,12 +127,22 @@ With `per_dataset = true`, a `NaN` group is recorded in
   window. The default window is the data bounding box, so data that is uniform but
   confined to a **non-convex boundary** (e.g. a cell) reads as falsely *clustered*:
   bbox references fall in the empty corners, far from any data, inflating $H$. Pass a
-  `region` polygon (or `:metadata` to use EdgeClassify's `edge_outer_polygon`) to
+  `region` polygon or cell mask (or `:metadata` to use EdgeClassify's `edge_cells`,
+  falling back to `edge_outer_polygon`) to
   sample references inside the actual domain and recover the correct null.
 - **Sampling variance.** $H$ is a Monte-Carlo estimate: each call draws random
   reference and sample points, so successive runs differ. Raise `random_repeats`
   to average the variance down (linear cost), and set `seed` to make a run
   bit-for-bit reproducible.
+- **Rounding.** Reference points are drawn and tested in the data's own
+  coordinates, so their precision is that of the coordinates. A reference point
+  within rounding of a region edge (about 1e-16 of the coordinates) can be
+  admitted or rejected depending on the polygon's vertex order, and a group or
+  region smaller than about 1e-14 of its distance from zero is sampled coarsely or
+  not at all (`NaN`). The first needs a reference point within rounding of an
+  edge; for the second, a 10 µm field would have to sit about 1e9 m from zero.
+  Both assume lengths above the package's lower limit of about 1e-150 µm (see
+  `cluster`), below which the arithmetic itself can underflow.
 - **`n_samples` relative to group size.** `n_samples` must not exceed the number
   of points in a group; oversized requests yield `NaN` for that group. Smaller
   $m$ gives a noisier estimate, so pair small samples with more repeats.

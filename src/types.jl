@@ -73,6 +73,15 @@ deep-copies the input emitters and writes cluster labels onto the copy's
 `cfg.remove_unclustered` is `true` the returned SMLD contains only
 clustered emitters.
 
+Coordinates, converted to `Float64`, must be finite and at most 1e150 from the
+middle of the group's range on each axis (`x`, `y`, and `z` with
+`use_3d = true`): otherwise a backend raises `ArgumentError` when it reads the
+coordinates of its group (a group too small for the backend can be skipped
+without being read). Lengths below about 1e-150 µm (distances, and the sizes
+of groups, cells and region polygons) are not resolved: their squares and
+products can underflow, so results that depend on them are unspecified (a
+distance can count as zero, a statistic can be `NaN`).
+
 Dispatch on `AbstractClusterConfig` alone has no implementation —
 concrete backends supply a method specialized on their own config type.
 Calling `cluster` with an unsupported config raises a clear error.
@@ -172,6 +181,11 @@ shape is preserved for ecosystem symmetry (every SMLM step returns
 not a fresh copy. This asymmetry is intentional: copying for a read-only
 operation is wasted work, and statistic backends never have a label to
 write back.
+
+Coordinates must be valid as for [`cluster`](@ref) (finite after conversion to
+`Float64`, and at most 1e150 from the middle of the group's range on each
+axis): otherwise a backend raises `ArgumentError` when it reads the
+coordinates of its group.
 
 Dispatch on `AbstractStatisticsConfig` alone has no implementation —
 concrete backends supply a method specialized on their own config type.

@@ -47,7 +47,11 @@ end
 Adaptive density-valley gate for dSTORM data. Gates on the per-FOV KDE density valley
 (threshold-free, no per-cell tuning). The defaults are tuned for dSTORM membrane data
 — notably `alpha_nm = 600` (vs. the polygon default of 300) — so a bare
-`KdeValleyConfig()` is the intended entry point.
+`KdeValleyConfig()` is the intended entry point. `footprint_bin_um` must be finite
+and positive, and the footprint raster (bins of `footprint_bin_um` spanning the
+localizations, clamped to the field of view widened by one field width on each
+side) may have at most 2^26 bins; otherwise `classify_emitters` raises
+`ArgumentError`.
 """
 Base.@kwdef struct KdeValleyConfig <: AbstractEdgeClassifyConfig
     alpha_nm::Float64          = 600.0
@@ -107,7 +111,8 @@ function validate(c::KdeValleyConfig)
     c.valley_nbins > 1 || throw(ArgumentError("valley_nbins must be > 1; got $(c.valley_nbins)"))
     (0 <= c.valley_floorfrac <= 1) || throw(ArgumentError("valley_floorfrac must be in [0,1]; got $(c.valley_floorfrac)"))
     c.valley_smooth >= 0 || throw(ArgumentError("valley_smooth must be >= 0; got $(c.valley_smooth)"))
-    c.footprint_bin_um > 0 || throw(ArgumentError("footprint_bin_um must be > 0; got $(c.footprint_bin_um)"))
+    (isfinite(c.footprint_bin_um) && c.footprint_bin_um > 0) ||
+        throw(ArgumentError("footprint_bin_um must be finite and > 0; got $(c.footprint_bin_um)"))
     c.footprint_closing_px >= 0 || throw(ArgumentError("footprint_closing_px must be >= 0; got $(c.footprint_closing_px)"))
     return nothing
 end

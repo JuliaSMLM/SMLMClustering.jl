@@ -4,6 +4,8 @@
 
 # Build a d×n coordinate matrix in microns from a vector of emitters.
 # d = 2 when use_3d=false; d = 3 when use_3d=true (requires :z property).
+# Every backend reads its coordinates here, and they are checked here
+# (_check_coords, below).
 function _coords_matrix(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, use_3d::Bool)
     n = length(emitters)
     if use_3d
@@ -16,7 +18,6 @@ function _coords_matrix(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, us
             X[2, i] = e.y
             X[3, i] = e.z
         end
-        return X
     else
         X = Matrix{Float64}(undef, 2, n)
         @inbounds for i in 1:n
@@ -24,9 +25,43 @@ function _coords_matrix(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, us
             X[1, i] = e.x
             X[2, i] = e.y
         end
-        return X
     end
+    return _check_coords(X)
 end
+
+# Whether the half-range of v is at most 1e150, decided exactly: halves first (no
+# overflow), and exact rational arithmetic when the rounded half-range lands on the
+# bound itself.
+function _halfrange_ok(v)
+    lo, hi = extrema(v)
+    d = hi / 2 - lo / 2
+    R(x) = Rational{BigInt}(x)
+    return d < 1e150 || (d == 1e150 && R(hi) - R(lo) <= 2 * R(1e150))
+end
+
+# The coordinates every neighbor search accepts: finite, and at most 1e150 from the
+# middle of their range on each axis, so no squared distance overflows. Otherwise
+# NearestNeighbors has no answer: for an Inf coordinate on Julia 1.10 it returns
+# invalid neighbor indices (the kNN graph of MRFDensityClusterConfig wrote through
+# them, crashing Julia), and when a squared distance overflows it leaves neighbor
+# slots unfilled. The matrix form (one row per axis) returns X; the second form takes
+# one iterable of Float64 values per axis. Neither copies the coordinates (a few
+# bytes may be allocated, more in the exact check at the bound itself).
+_coords_ok(v) = isempty(v) || (all(isfinite, v) && _halfrange_ok(v))
+_coords_error() = ArgumentError(
+    "coordinates must be finite and at most 1e150 from the middle of their range on " *
+    "each axis; remove localizations with a NaN, Inf or far-outlying coordinate first.")
+function _check_coords(X::AbstractMatrix{Float64})
+    all(k -> _coords_ok(view(X, k, :)), axes(X, 1)) || throw(_coords_error())
+    return X
+end
+function _check_coords(axes_values...)
+    all(_coords_ok, axes_values) || throw(_coords_error())
+    return nothing
+end
+
+# Every KD-tree in the package is built here, from checked coordinates.
+_kdtree(X::AbstractMatrix{Float64}) = NearestNeighbors.KDTree(_check_coords(X))
 
 # Symmetric n×n pairwise Euclidean distance matrix from a d×n column-major matrix.
 _pairwise_distances(X::Matrix{Float64}) = Distances.pairwise(Euclidean(), X; dims=2)
@@ -84,33 +119,236 @@ end
 #
 # Behavior:
 # - n < 3: returns `(fill(NaN, n), nothing)` — no tessellation possible.
+# - coordinates not finite or out of range (_check_coords): `ArgumentError`, checked
+#   first, so two failed fits at (NaN, NaN) are not reported as duplicates.
 # - duplicate (x,y): raises `ArgumentError` before triangulation (mirrors
-#   `VoronoiConfig`'s guard — duplicate generators cause `get_area` to throw
-#   `KeyError`).
+#   `VoronoiConfig`'s guard: coincident generators have no cell between them).
+# - points on or near one line, or coordinates out of range: `ArgumentError` from
+#   `_voronoi_cell_areas` (below).
 # - 3D not supported here; this helper is 2D-only (DelaunayTriangulation.jl
 #   limitation, V7). Callers must validate `use_3d == false` upstream.
 #
-# Cells are clipped to the convex hull (`voronoi(tri; clip=true)`) so every
-# generator has a finite area; hull cells are smaller than their infinite-plane
-# area (V8 boundary-handling caveat).
+# Cells are clipped to the convex hull (_voronoi_cell_areas) so every generator
+# has a finite area; hull cells are smaller than their infinite-plane area (V8
+# boundary-handling caveat).
 function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
     n = length(emitters)
     if n < 3
         return (fill(NaN, n), nothing)
     end
     pts = [(emitters[j].x, emitters[j].y) for j in 1:n]  # μm
-    length(unique(pts)) == n ||
+    _check_coords((Float64(p[1]) for p in pts), (Float64(p[2]) for p in pts))  # before duplicates
+    _has_coincident(pts) &&
         throw(ArgumentError(
             "Voronoi-density helper: group of $n points contains duplicate " *
             "(x,y) coordinates; deduplicate input localizations before " *
             "calling this backend."))
-    tri = DelaunayTriangulation.triangulate(pts)
-    vor = DelaunayTriangulation.voronoi(tri; clip = true)
-    areas = Vector{Float64}(undef, n)
-    @inbounds for j in 1:n
-        areas[j] = DelaunayTriangulation.get_area(vor, j)
-    end
+    return _voronoi_cell_areas(pts)
+end
+
+# True when two of the points coincide as the Float64 values the cells are computed
+# from. Coordinates compare as numbers, so 0.0 and -0.0 are the same coordinate
+# (`unique` alone, which uses isequal, keeps both). NaN is not a valid coordinate.
+_has_coincident(pts) =
+    length(unique(p -> (Float64(p[1]) + 0.0, Float64(p[2]) + 0.0), pts)) < length(pts)
+
+# Clipped Voronoi cell areas (μm²) of distinct 2D points, and the Delaunay
+# triangulation they come from (vertex j is pts[j]; its coordinates are shifted and
+# scaled, so only its indices are meant for callers).
+#
+# Each cell is computed directly (_clipped_cell_area!): the convex hull cut by the
+# perpendicular bisector toward each Delaunay neighbor. The Delaunay neighbors are
+# exactly the generators whose bisectors bound the cell, and DelaunayTriangulation
+# finds them with exact predicates. Its own clipped tessellation (`voronoi(tri;
+# clip = true)`) is not used, because it is not reliable (DelaunayTriangulation
+# 1.7.0): for the four corners of an axis-aligned rectangle it leaves one cell out
+# (so `get_area` threw `KeyError`) and halves two others; for points on a circle it
+# can throw; small cells at a hull corner can get too little area or none; and each
+# area was summed from absolute coordinates, so a small cell far from zero lost
+# digits (a 1e-6 µm² cell 50 mm from zero came out 43% too large).
+#
+# Coordinates are promoted to Float64. Points whose bounding box lies far from zero,
+# relative to its size, are shifted to center it on the origin (_exact_shift), which
+# loses nothing, and then scaled by a power of two (below), which loses nothing
+# either. The cells are cut in these coordinates, each cell's area is summed around
+# the cell's own center when that shift is exact (_shoelace), so a small cell far
+# from zero keeps its digits, and the area is scaled back. (In 0.4.3, 10 nm cells
+# were wrong by about 1% at 1 cm from zero, and by up to 100% at 10 cm.)
+#
+# The triangulation needs more care. DelaunayTriangulation's predicates are exact,
+# but it keeps a representative point inside the triangulation in rounded arithmetic
+# and walks from it to place points outside the current hull, and it takes any first
+# triangle with area at most sqrt(eps) (absolute) as flat and rotates its insertion
+# order away from it. On groups that lie close to a line, from random insertion orders
+# (0.4.3), it then missed edges (cells up to 80 times too large), threw, or did not
+# finish, about half the time for noise-free lines. So it is given the shifted points
+# scaled by a power of two so that the group's span (the longer side of its bounding
+# box) is in [1, 2) (exact, and the same for every translation of the group), an
+# insertion order that starts from the widest triangle it can find
+# (_wide_start_order) with a local random number generator (results neither depend
+# on nor advance the global one), and only groups whose widest triangle is clearly
+# not flat: a group that lies on one line, or within about 1e-8 to 1e-7 of its span
+# of one, has no cells worth the name and raises ArgumentError. Its final
+# recomputation of a representative point is skipped
+# (`recompute_representative_points = false`): nothing here uses that point, and on a
+# long thin hull it took seconds. Exactly coincident points are rejected by the
+# callers.
+#
+# Coordinates (converted to Float64 first) must be finite and at most 1e150 from the
+# middle of the group's range on each axis, so every difference stays finite, and each
+# nonzero coordinate at least 2^-200 once scaled, which is 2^-201 to 2^-200 of the span
+# (the triangulation's predicates multiply four of them); anything else raises
+# ArgumentError. Zeros are made +0.0, so the sign of a zero changes nothing.
+#
+# Limit: the cut points are rounded at the scale of the hull, so a cell w wide in a
+# group of span L carries a relative area error of about 1e-16·L/w, up to a few
+# times that: a few parts in 1e9 for a cell 1 nm wide in a field 1 cm across, and
+# only cells far thinner than any real spacing of localizations come out wrong. The
+# cost is O(n·h) for h hull corners: every cell starts from the hull.
+function _voronoi_cell_areas(pts::AbstractVector)
+    DT = DelaunayTriangulation
+    xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
+    range_error() = ArgumentError(
+        "Voronoi cells: coordinates must be finite, at most 1e150 from the middle of " *
+        "the group's range on each axis, and either zero or not smaller than about " *
+        "2^-200 of the group's span.")
+    # Half the range of each axis at most 1e150, decided exactly (_halfrange_ok).
+    (all(isfinite, xs) && all(isfinite, ys) && _halfrange_ok(xs) && _halfrange_ok(ys)) ||
+        throw(range_error())
+    cx = _exact_shift(xs); cy = _exact_shift(ys)
+    local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
+    xlo, xhi = extrema(first, local_pts); ylo, yhi = extrema(last, local_pts)
+    # Scale by 2^-e with ldexp (2.0^-e overflows for a span below 2^-1023); exact, since an
+    # accepted nonzero coordinate stays far above the subnormal range.
+    e = exponent(max(xhi - xlo, yhi - ylo))
+    Q = [(ldexp(x, -e) + 0.0, ldexp(y, -e) + 0.0) for (x, y) in local_pts]  # span in [1, 2)
+    small_ok(v, q) = v == 0 || abs(q) >= 2.0^-200                # a nonzero v must not vanish
+    all(m -> small_ok(local_pts[m][1], Q[m][1]) && small_ok(local_pts[m][2], Q[m][2]),
+        eachindex(Q)) || throw(range_error())
+    rng = Random.Xoshiro(0)
+    order = _wide_start_order(Q, rng)
+    abs(AdaptivePredicates.orient2(Q[order[1]], Q[order[2]], Q[order[3]])) / 2 <= 2 * sqrt(eps()) &&
+        throw(ArgumentError(
+            "Voronoi cells: the $(length(pts)) points of a group lie on a straight line, or " *
+            "closer to one than about 1e-8 to 1e-7 of their span, so their cells cannot be computed."))
+    tri = DT.triangulate(Q; insertion_order = order, rng = rng,
+                         recompute_representative_points = false)
+    # The cells are cut in the same scaled coordinates (scaling by a power of two is
+    # exact) and each area is scaled back, so a group of any span in range keeps
+    # its digits.
+    hull = _hull_corners([Q[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
+    a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
+    # Areas are scaled back by dividing by s twice, not with ldexp, whose subnormal
+    # results are not always correctly rounded; s is Inf for a span below 2^-1023,
+    # whose areas round to 0.0 anyway.
+    s = 2.0^(-e)
+    areas = [_clipped_cell_area!(a, b, hull, Q, tri, j) / s / s for j in eachindex(Q)]
     return (areas, tri)
+end
+
+# An insertion order for DelaunayTriangulation that starts from a wide triangle: a
+# base from two farthest-point passes (the point farthest from the lowest point,
+# then the point farthest from that one), and the point farthest from the base's
+# line (largest |orient2|); the rest follow, sorted by point and then shuffled by
+# `rng`. Ties go to the smaller point (x, then y), so the whole order depends only on
+# the set of points, not on the order they come in (on cocircular points, such as a
+# grid, the order picks which valid diagonal the triangulation uses).
+# DelaunayTriangulation builds its first triangle from the first three points; from
+# a nearly flat one, its rounded representative point can fall outside (see
+# _voronoi_cell_areas).
+function _wide_start_order(P::Vector{NTuple{2,Float64}}, rng)
+    n = length(P)
+    d2(a, b) = (a[1] - b[1])^2 + (a[2] - b[2])^2
+    farthest(f) = argmax(m -> (f(P[m]), -P[m][1], -P[m][2]), 1:n)
+    i0 = argmin(m -> P[m], 1:n)
+    j = farthest(v -> d2(v, P[i0]))
+    i = farthest(v -> d2(v, P[j]))
+    k = farthest(v -> abs(AdaptivePredicates.orient2(P[i], P[j], v)))
+    rest = sort!([m for m in 1:n if m != i && m != j && m != k]; by = m -> P[m])
+    return [i; j; k; rest[Random.randperm(rng, length(rest))]]
+end
+
+# The corners of a convex hull given with its vertices in order (the hull list
+# repeats no vertex): each vertex that lies exactly on the line through its two
+# neighbors is dropped (AdaptivePredicates.orient2). DelaunayTriangulation lists
+# points on hull edges as hull vertices; the polygon is the same without them, and
+# cutting it costs less.
+function _hull_corners(ring::Vector{NTuple{2,Float64}})
+    n = length(ring)
+    turns(i) = AdaptivePredicates.orient2(ring[mod1(i - 1, n)], ring[i], ring[mod1(i + 1, n)]) != 0
+    return [ring[i] for i in 1:n if turns(i)]
+end
+
+# The center of the coordinates' range when the range lies far from zero (its
+# half-width below a third of the center's magnitude), else 0. Then every x is
+# within a factor 2 of the center, so x − center is exact (Sterbenz's lemma): the
+# shift loses nothing and keeps distinct points distinct.
+function _exact_shift(v)
+    lo, hi = extrema(v)
+    c = lo / 2 + hi / 2                    # halves first: no overflow near floatmax
+    return hi / 2 - lo / 2 < abs(c) / 3 ? c : 0.0
+end
+
+# Area of the Voronoi cell of pts[j] clipped to the convex hull: the hull polygon
+# cut by the bisector toward each Delaunay neighbor of j in `tri`. The hull is only
+# read; the cuts alternate between the two buffers `a` and `b`.
+function _clipped_cell_area!(a::Vector{NTuple{2,Float64}}, b::Vector{NTuple{2,Float64}},
+                             hull::Vector{NTuple{2,Float64}},
+                             pts::Vector{NTuple{2,Float64}}, tri, j::Int)
+    DT = DelaunayTriangulation
+    p = pts[j]
+    poly = hull
+    for k in DT.get_neighbours(tri, j)
+        DT.is_ghost_vertex(k) && continue
+        out = poly === a ? b : a
+        _clip_to_bisector!(out, poly, p, pts[k])
+        poly = out
+        isempty(poly) && return 0.0
+    end
+    return abs(_shoelace(poly))
+end
+
+# Write into `out` the part of the convex polygon `poly` closer to p than to q
+# (Sutherland–Hodgman against the perpendicular bisector of p and q). The side test
+# is (v − p)·n − |n|²/2 with n = q − p, which needs no rounded midpoint. A cut point
+# is placed from the edge's endpoint nearer the bisector, so its rounding is set by
+# that short step and not by the edge's length.
+function _clip_to_bisector!(out::Vector{NTuple{2,Float64}}, poly::Vector{NTuple{2,Float64}},
+                            p::NTuple{2,Float64}, q::NTuple{2,Float64})
+    nx, ny = q[1] - p[1], q[2] - p[2]
+    half = (nx * nx + ny * ny) / 2
+    side(v) = ((v[1] - p[1]) * nx + (v[2] - p[2]) * ny) - half   # ≤ 0: closer to p
+    step(u, v, t) = (u[1] + t * (v[1] - u[1]), u[2] + t * (v[2] - u[2]))
+    empty!(out)
+    n = length(poly)
+    n == 0 && return out
+    f1 = side(poly[1])
+    a, fa = poly[1], f1
+    for i in 1:n
+        b = poly[i == n ? 1 : i + 1]
+        fb = i == n ? f1 : side(b)
+        fa <= 0 && push!(out, a)
+        if (fa < 0 && fb > 0) || (fa > 0 && fb < 0)
+            push!(out, abs(fa) <= abs(fb) ? step(a, b, fa / (fa - fb)) : step(b, a, fb / (fb - fa)))
+        end
+        a, fa = b, fb
+    end
+    return out
+end
+
+# Signed shoelace area of a ring. A ring far from zero, relative to its size, is
+# shifted exactly to a local origin first (_exact_shift), so its coordinates do
+# not cancel; a ring near zero is summed as it is.
+function _shoelace(ring::AbstractVector{NTuple{2,Float64}})
+    n = length(ring)
+    n < 3 && return 0.0
+    cx = _exact_shift(v[1] for v in ring); cy = _exact_shift(v[2] for v in ring)
+    s = 0.0
+    @inbounds for i in 1:n
+        j = i == n ? 1 : i + 1
+        s += (ring[i][1] - cx) * (ring[j][2] - cy) - (ring[j][1] - cx) * (ring[i][2] - cy)
+    end
+    return s / 2
 end
 
 # Even-odd (ray-casting) point-in-polygon test for a closed 2D polygon given as a

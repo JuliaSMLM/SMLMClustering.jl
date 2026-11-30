@@ -102,6 +102,11 @@ patch-interior detection at the cost of some boundary blur. Default
   `density_estimator=:voronoi`); `:knn` builds a symmetrized k-NN graph
   (uses `graph_k`). When `density_estimator=:knn` AND `graph_kind=:delaunay`,
   a Delaunay triangulation is still computed to produce the neighbor graph.
+  Whenever a tessellation is built (`density_estimator=:voronoi` or
+  `graph_kind=:delaunay`), it raises `ArgumentError` on the groups
+  `VoronoiConfig` rejects, judged after conversion to `Float64`: duplicate
+  `(x, y)` coordinates, points on a straight line or closer to one than about
+  1e-8 to 1e-7 of their span, or coordinates out of range.
 - `graph_k::Int = 8`: k for the kNN graph when `graph_kind=:knn`. Ignored
   for `:delaunay`.
 - `inference::Symbol = :icm`: MRF inference algorithm. Only `:icm`
@@ -268,38 +273,264 @@ function _gmm_em_1d(x::Vector{Float64}, k::Int;
 end
 
 # ----------------------------------------------------------------------------
-# Bayes decision boundary between two 1D Gaussians with weights, where
-# log(w1) + log N(x|μ1, σ1²) = log(w2) + log N(x|μ2, σ2²). Reduces to a
-# quadratic A x² + B x + C = 0; pick the root in [μ1, μ2] (the natural
-# inter-mode boundary). Falls back to the midpoint when the discriminant is
-# negative (one component dominates everywhere) or when the in-range root
-# selection is ambiguous.
+# Bayes decision boundary between two 1D Gaussians with weights (μ1 < μ2), where
+# log(w1) + log N(x|μ1, σ1²) = log(w2) + log N(x|μ2, σ2²). Multiplying both sides
+# by −2 gives the quadratic A x² + B x + C = 0 below (the Gaussian normalizers
+# contribute +log σ1² − log σ2² to C); its left side is 2 g(x) with
+# g = log(w2 N2) − log(w1 N1), the log-odds of the upper component.
+#
+# The vertex of g lies beyond the mean of the narrower component, so g rises
+# across [μ1, μ2]: the boundary is the root where g rises, (−B + √Δ)/(2A),
+# whether or not it lies between the means. (When both means fall on the same
+# side of it, the lighter component wins only beyond its own mean; that is still
+# where the hard regime changes.) When the weighted densities never cross, one
+# component wins everywhere and the boundary is where the upper regime starts:
+# −Inf if the upper component wins everywhere, +Inf if it never does. Only two
+# identical weighted components (no preference anywhere) give the shared mean.
+#
+# The quadratic is solved in t = x − c, c the mean of the narrower component
+# (_centered_quadratic), and the boundary is c + t.
 # ----------------------------------------------------------------------------
 function _gaussian_decision_boundary(μ1::Float64, σ²1::Float64, w1::Float64,
                                       μ2::Float64, σ²2::Float64, w2::Float64)
-    # Equal variances → linear: solution is unique and analytic.
-    A = 1.0 / σ²1 - 1.0 / σ²2
-    B = -2.0 * (μ1 / σ²1 - μ2 / σ²2)
-    C = μ1^2 / σ²1 - μ2^2 / σ²2 + log(σ²2 / σ²1) - 2 * log(w1 / w2)
-    if abs(A) < 1e-12
-        return abs(B) > 1e-12 ? -C / B : (μ1 + μ2) / 2
+    return _boundary(_centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2))
+end
+
+# The rising root of a pair's centered quadratic Q (see _centered_quadratic).
+function _boundary(Q)
+    if Q.A == 0
+        # Equal variances: 2g = Bt + C, rising for μ1 < μ2, with its root at the
+        # midpoint shifted by the weights (exactly the midpoint for equal weights).
+        # With equal means too, 2g = C everywhere: the heavier component wins
+        # everywhere.
+        Q.B != 0 && return _equal_variance_root(Q)
+        return Q.C > 0 ? -Inf : Q.C < 0 ? Inf : (Q.μ1 + Q.μ2) / 2
     end
-    Δ = B^2 - 4.0 * A * C
-    if Δ < 0
-        return (μ1 + μ2) / 2
+    if Q.Δ <= 0
+        # No sign change: 2g has the sign of A everywhere (A > 0: upper wins).
+        return Q.A > 0 ? -Inf : Inf
     end
-    s = sqrt(Δ)
-    x1 = (-B - s) / (2.0 * A)
-    x2 = (-B + s) / (2.0 * A)
-    lo, hi = minmax(μ1, μ2)
-    if lo <= x1 <= hi
-        return x1
-    elseif lo <= x2 <= hi
-        return x2
-    else
-        return (μ1 + μ2) / 2
+    s = sqrt(Q.Δ)
+    # The rising root (−B + s)/(2A); for B > 0 the same root as 2C/(−B − s),
+    # which avoids cancellation when the variances are nearly equal.
+    return Q.c + (Q.B > 0 ? 2.0 * Q.C / (-Q.B - s) : (-Q.B + s) / (2.0 * Q.A))
+end
+
+# The root of the equal-variance line 2g = (2δ/σ²)(x − μ1) + L − δ²/σ²:
+# (μ1 + μ2)/2 − L σ²/(2δ), exactly the midpoint when L = 0.
+function _equal_variance_root(Q)
+    mid = (Q.μ1 + Q.μ2) / 2
+    Q.L == 0 && return mid
+    δ = Q.μ2 - Q.μ1
+    s = Q.σ²1 / δ                    # overflows only for an enormous variance
+    return isfinite(s) ? mid - Q.L / 2 * s : mid - Q.L / (2δ) * Q.σ²1
+end
+
+# L = log(σ1²/σ2²) − 2 log(w1/w2) = log(r), r = σ1² w2² / (σ2² w1²). Two separately
+# rounded logs carry an error of the size of the logs, larger than L when they
+# nearly cancel. So r = N/D is formed exactly in integers (Float64 values are
+# exact rationals), and only integer arithmetic turns it into a Float64 (no
+# BigFloat, whose precision is a global setting): L is exactly 0 when r = 1; for
+# |r − 1| < 1/2 it is log1p of (N − D)/D; otherwise r = f·2^e with f in (1/2, 2)
+# and L = log f + e log 2, which cannot overflow. Either way L carries an error
+# of a few units in its last place. Equal variances and weights give r = 1
+# without the integer arithmetic.
+function _log_ratio_exact(σ²1::Float64, σ²2::Float64, w1::Float64, w2::Float64)
+    σ²1 == σ²2 && w1 == w2 && return 0.0
+    q(x) = Rational{BigInt}(x)
+    r = q(σ²1) * q(w2)^2 / (q(σ²2) * q(w1)^2)
+    N, D = numerator(r), denominator(r)
+    n = N - D
+    n == 0 && return 0.0
+    if 2 * abs(n) < D
+        k = ndigits(D; base = 2) - ndigits(n; base = 2) + 64     # quotient of 64+ bits
+        return log1p(ldexp(Float64((n << k) ÷ D), -k))
+    end
+    e = ndigits(N; base = 2) - ndigits(D; base = 2)              # 2^(e-1) < r < 2^(e+1)
+    s = 64 - e                                                   # r·2^s in (2^63, 2^65)
+    m = s >= 0 ? (N << s) ÷ D : N ÷ (D << -s)
+    return log(ldexp(Float64(m), -64)) + e * log(2.0)
+end
+
+# ----------------------------------------------------------------------------
+# The quadratic 2g = A x² + B x + C above, written in t = x − c, c the mean of
+# the narrower component (μ1 when the variances are equal). With δ = μ2 − μ1 and
+# L = log(σ1²/σ2²) − 2 log(w1/w2):
+#   c = μ1:  2g = A t² + (2δ/σ2²) t + (L − δ²/σ2²)
+#   c = μ2:  2g = A t² + (2δ/σ1²) t + (L + δ²/σ1²)
+# and either way the discriminant is Δ = 4(δ²/(σ1²σ2²) − A L).
+# Every coefficient is built from differences of the inputs: A from σ2² − σ1²,
+# L from the exact ratio (_log_ratio_exact), Δ from the identity above, which
+# does not depend on the center (centered on the broader mean, B² − 4AC would
+# cancel two huge terms; centered on the narrower one it is about as accurate).
+# Squared means are never subtracted. So nearly equal means, variances or
+# weights keep their digits, and Δ cancels only as much as the pair is close to
+# tangent.
+#
+# An exact tangency needs δ = 0: otherwise Δ = 0 would need A ≠ 0 and
+# L = δ²/(σ1² σ2² A), a nonzero rational number, while L = log(r) with r
+# rational is irrational unless r = 1. At δ = 0 the pair touches exactly when
+# r = 1, where L is exactly 0. The variances come from the fit, floored at 1e-12,
+# so the coefficients stay finite. Returns a named tuple with A, B, C, Δ, c, L
+# and the pair's μ1, μ2 and σ²1.
+# ----------------------------------------------------------------------------
+function _centered_quadratic(μ1::Float64, σ²1::Float64, w1::Float64,
+                             μ2::Float64, σ²2::Float64, w2::Float64)
+    δ = μ2 - μ1
+    # 1/σ1² − 1/σ2²: from the difference when the variances are within a factor 2
+    # (exact then), else directly (no cancellation, and no overflow at extremes).
+    A = 0.5 < σ²1 / σ²2 < 2.0 ? (σ²2 - σ²1) / σ²1 / σ²2 : 1.0 / σ²1 - 1.0 / σ²2
+    L = _log_ratio_exact(σ²1, σ²2, w1, w2)
+    Δ = 4.0 * (δ^2 / σ²1 / σ²2 - A * L)
+    B, C, c = σ²2 < σ²1 ? (2.0 * δ / σ²1, L + δ^2 / σ²1, μ2) :
+                          (2.0 * δ / σ²2, L - δ^2 / σ²2, μ1)
+    return (A = A, B = B, C = C, Δ = Δ, c = c, L = L, μ1 = μ1, μ2 = μ2, σ²1 = σ²1)
+end
+
+# 2[log(w2 N2) − log(w1 N1)] at x from the pair's centered quadratic: positive
+# where component 2's weighted density is the higher, with no difference of two
+# separately rounded log densities.
+function _log_odds2(Q, x::Float64)
+    t = x - Q.c
+    return (Q.A * t + Q.B) * t + Q.C
+end
+
+# ----------------------------------------------------------------------------
+# Every point where two weighted Gaussians have equal weighted log-density
+# (the real roots of the quadratic above; none, one or two), in a
+# cancellation-free form. Used to split a line into pieces on which the order of
+# the weighted densities does not change.
+# ----------------------------------------------------------------------------
+function _gaussian_crossings(μ1::Float64, σ²1::Float64, w1::Float64,
+                             μ2::Float64, σ²2::Float64, w2::Float64)
+    return _crossings(_centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2))
+end
+
+function _crossings(Q)
+    if Q.A == 0
+        return Q.B != 0 ? [_equal_variance_root(Q)] : Float64[]
+    end
+    Q.Δ > 0 || return Float64[]
+    q = -(Q.B + copysign(sqrt(Q.Δ), Q.B)) / 2
+    return [Q.c + q / Q.A, Q.c + Q.C / q]
+end
+
+# Whether component k has the highest weighted density among the components S
+# (ties allowed) on some stretch of positive width in (lo, hi); touching the top
+# at a single point does not count. Between consecutive pairwise crossings the
+# order of the weighted densities is fixed, so testing one point per piece is
+# exact for that; each pair is compared by the sign of its log-odds quadratic.
+# Q[(i, j)] and X[(i, j)] (i < j) are the pair's quadratic and crossings.
+function _wins_in(k::Int, lo::Float64, hi::Float64, S::Vector{Int}, Q, X)
+    ahead(j, x) = j == k || (j < k ? _log_odds2(Q[(j, k)], x) >= 0 : _log_odds2(Q[(k, j)], x) <= 0)
+    cuts = Float64[]
+    for a in S, c in S
+        a < c || continue
+        for r in X[(a, c)]
+            lo < r < hi && push!(cuts, r)
+        end
+    end
+    edges = [lo; sort!(cuts); hi]
+    for i in 1:(length(edges) - 1)
+        a, c = edges[i], edges[i + 1]
+        a < c || continue
+        x = isfinite(a) && isfinite(c) ? (a + c) / 2 :
+            isfinite(a) ? a + 1 + abs(a) : isfinite(c) ? c - 1 - abs(c) : 0.0
+        all(j -> ahead(j, x), S) && return true
+    end
+    return false
+end
+
+# Upper-envelope walk over the components S (mean order): the Bayes boundary
+# between consecutive kept components; one whose lower boundary is not below its
+# upper boundary is dropped. Returns the kept components and the boundaries
+# between them.
+function _envelope_walk(S::Vector{Int}, b)
+    kept = Int[]
+    bnd = Float64[]       # bnd[a] = boundary between kept[a] and kept[a+1]
+    for j in S
+        while !isempty(kept)
+            bj = b(kept[end], j)
+            if !isempty(bnd) && bj <= bnd[end]
+                pop!(kept); pop!(bnd)
+            else
+                push!(bnd, bj)
+                break
+            end
+        end
+        push!(kept, j)
+    end
+    return kept, bnd
+end
+
+const _PairQuadratic = NamedTuple{(:A, :B, :C, :Δ, :c, :L, :μ1, :μ2, :σ²1), NTuple{9,Float64}}
+
+# Values per component pair (i, j), i < j, computed on first use.
+struct _PairCache{T,F}
+    f::F
+    d::Dict{Tuple{Int,Int},T}
+end
+_PairCache{T}(f::F) where {T,F} = _PairCache{T,F}(f, Dict{Tuple{Int,Int},T}())
+function Base.getindex(c::_PairCache, p::Tuple{Int,Int})
+    @assert p[1] < p[2] "pair cache keys are (i, j) with i < j"
+    return get!(() -> c.f(p), c.d, p)
+end
+
+# ----------------------------------------------------------------------------
+# Hard-regime thresholds from a mean-sorted Gaussian fit; the rules are stated
+# once, in the calibrate_regime_thresholds docstring ("Boundary computation").
+# 1. A component whose weighted density is below another's everywhere (pairwise
+#    boundary +Inf with a lower one, −Inf with an upper one) is removed.
+# 2. The rest are walked along the upper envelope (_envelope_walk).
+# 3. A kept component that never has the highest weighted density, among the
+#    components not removed, on a stretch of its own interval (_wins_in) is
+#    removed and the walk reruns, until none is removed (at most K passes; a
+#    lone component always passes).
+# Removed components get empty regimes; at either end through −Inf or +Inf.
+# Each pair's quadratic, boundary and crossings are computed once, when first
+# needed (the dominance test stops at the first dominating component).
+# ----------------------------------------------------------------------------
+function _regime_thresholds(fit)
+    μ, σ², w = fit.means, fit.vars, fit.weights
+    K = length(μ)
+    Q = _PairCache{_PairQuadratic}(p -> _centered_quadratic(μ[p[1]], σ²[p[1]], w[p[1]],
+                                                            μ[p[2]], σ²[p[2]], w[p[2]]))
+    X = _PairCache{Vector{Float64}}(p -> _crossings(Q[p]))
+    Bd = _PairCache{Float64}(p -> _boundary(Q[p]))
+    b(i, j) = Bd[(i, j)]
+    # Rule 1: j is removed if some i is above it everywhere (pairwise boundary +Inf
+    # with a lower i, −Inf with an upper one). Only a component at least as broad
+    # can be above another everywhere, so candidates are tried broadest first,
+    # which usually reaches a dominator early; the result does not depend on the
+    # order. Dominance is antisymmetric and transitive, so some component
+    # survives; the guard covers rounding at a near-tangent pair.
+    above(i, j) = i < j ? b(i, j) == Inf : b(j, i) == -Inf
+    by_breadth = sortperm(σ²; rev = true)
+    alive = [!any(i -> i != j && above(i, j), by_breadth) for j in 1:K]
+    any(alive) || fill!(alive, true)
+    while true
+        S = findall(alive)
+        kept, bnd = _envelope_walk(S, b)
+        lo = [-Inf; bnd]
+        hi = [bnd; Inf]
+        loser = findfirst(a -> !_wins_in(kept[a], lo[a], hi[a], S, Q, X), eachindex(kept))
+        if loser === nothing
+            thresholds = Vector{Float64}(undef, K - 1)
+            thresholds[1:(kept[1] - 1)] .= -Inf
+            for a in 1:(length(kept) - 1)
+                thresholds[kept[a]:(kept[a + 1] - 1)] .= bnd[a]
+            end
+            thresholds[kept[end]:(K - 1)] .= Inf
+            return thresholds
+        end
+        alive[kept[loser]] = false
     end
 end
+
+# The log density log(1/a) of a Voronoi cell of area a > 0 (µm²). Below an area of
+# 1/floatmax the reciprocal overflows, so −log(a) is used there; for every other
+# area the value is the log of the rounded reciprocal, as before.
+_log_inv_area(a::Float64) = (r = 1.0 / a; isfinite(r) ? log(r) : -log(a))
 
 function _log_density_values(smld::SMLMData.BasicSMLD,
                              density_estimator::Symbol,
@@ -309,7 +540,7 @@ function _log_density_values(smld::SMLMData.BasicSMLD,
         areas, _ = _voronoi_areas(smld.emitters)
         @inbounds for a in areas
             (isfinite(a) && a > 0) || continue
-            push!(log_rho, log(1.0 / a))
+            push!(log_rho, _log_inv_area(a))
         end
     else  # :knn
         X = _coords_matrix(smld.emitters, false)
@@ -386,6 +617,10 @@ function calibrate_regime_gaussians(smld::SMLMData.BasicSMLD;
         error("calibrate_regime_gaussians: GMM fit failed on calibration data " *
               "(variance collapse, all-equal densities, or component starvation). " *
               "Try a different calibration ROI or fewer regimes.")
+    all(isfinite, fit.means) && all(isfinite, fit.vars) && all(isfinite, fit.weights) ||
+        error("calibrate_regime_gaussians: GMM fit returned non-finite parameters " *
+              "(means $(fit.means), vars $(fit.vars), weights $(fit.weights)). " *
+              "Check the calibration data for extreme densities.")
 
     return (means = collect(fit.means),
             vars = collect(fit.vars),
@@ -427,19 +662,68 @@ fixing the regime boundary at the value learned from a higher-quality fit.
 - `density_k::Int = 20`: k for the kNN estimator. Ignored for `:voronoi`.
 
 # Boundary computation
-Each threshold is the analytic Bayes decision boundary between consecutive
-GMM components (sorted ascending by mean), accounting for unequal variances
-and weights. Falls back to the midpoint between consecutive means when the
-quadratic discriminant is negative (one component dominates everywhere).
+This section is the one statement of the rules; the code comments and the
+methods page refer to it. The GMM components are sorted ascending by mean, and
+each regime is one interval of log-density, in that order.
+
+1. A component whose weighted density is below another component's everywhere
+   is removed.
+2. The remaining components are walked in mean order along the upper envelope
+   of the weighted densities. Each threshold is the analytic Bayes decision
+   boundary between consecutive kept components (unequal variances and weights
+   included): the log-density at which the upper component's weighted density
+   overtakes the lower one's. It can lie outside the two means (a light
+   component may win only beyond its own mean). A component whose boundary with
+   its lower neighbor is not below its boundary with its upper neighbor is
+   dropped, and the boundary between its two neighbors is used.
+3. A kept component that never has the highest weighted density on a stretch
+   of its own interval, compared with every component not removed, is removed,
+   and the walk is rerun. One component is removed per pass, the one with the
+   lowest mean first. A component is tested only inside the interval the walk
+   gives it. Ties count as highest; touching the top at a single point does not.
+
+Precision: boundaries and comparisons are computed from differences of the
+fitted means and variances and from the exact ratio of the variances and
+weights, so nearly equal values keep their digits. Each threshold is the exact
+boundary of a fit within a few rounding errors of the given one. Away from a
+touch it is within a few rounding errors of the log densities (an absolute
+error of about 1e-16 times their size) of the given fit's own boundary. Near a
+touch the boundary moves fast with the fit, and the threshold is as far off as
+a few rounding errors in the fit move it (for a component that leads by 4e-9 on
+a stretch 1e-5 wide, one unit in the last place of one weight moves the boundary
+by up to 1.3e-13). An exact touch (possible only between two components with
+equal means, one narrower and lighter with the same weighted peak) is recognized
+exactly. A component whose lead over another is no more than a few rounding
+errors of the terms that make up the log densities (log weights, log variances,
+squared standardized distances; about 1e-15 when they are of order 10), or that
+wins only on a stretch narrower than the spacing of floating-point values at the
+means, may be ranked either way.
+
+So every non-empty regime contains a stretch where its component has the
+highest weighted density among the components not removed. A removed or dropped
+component gets an empty regime: two equal thresholds, or, for the first or last
+regime, a threshold of `-Inf` or `Inf`. With unequal variances a component can
+have the highest weighted density on two separate ranges. It keeps at most one
+of them, possibly none, and the rest goes to neighboring regimes. With unequal
+variances the thresholds are therefore an interval approximation to the Bayes
+rule; with equal variances they are exactly the Bayes classifier.
 
 # Returns
-`Vector{Float64}` of length `n_regimes - 1`, sorted ascending. Pass directly
-to `MRFDensityClusterConfig(regime_thresholds = ...)`.
+`Vector{Float64}` of length `n_regimes - 1`, sorted ascending; an end regime
+that never wins makes a threshold `-Inf` or `Inf`. Pass directly to
+`MRFDensityClusterConfig(regime_thresholds = ...)`. If any regime is empty, a
+warning names it: with `n_regimes = 2`, a threshold of `Inf` puts every emitter in
+the lower regime and `-Inf` puts every emitter in the upper one.
 
 # Errors
 - `ArgumentError` if `n_regimes < 2`, `density_estimator` is unknown,
   `density_k < 1`, or the calibration SMLD has fewer valid emitters than
   `n_regimes` (after filtering NaN densities).
+- `ArgumentError` from the Voronoi tessellation (`density_estimator = :voronoi`),
+  when it is built, if the calibration SMLD, converted to `Float64`, has
+  duplicate `(x, y)` coordinates, lies on a straight line or closer to one than
+  about 1e-8 to 1e-7 of its span, or has coordinates out of range (see
+  `VoronoiConfig`).
 - `ErrorException` if the GMM fit fails (variance collapse, all-equal
   densities). Try a different calibration ROI or fewer regimes.
 
@@ -470,14 +754,25 @@ function calibrate_regime_thresholds(smld::SMLMData.BasicSMLD;
                                      density_estimator = density_estimator,
                                      density_k = density_k)
 
-    # Decision boundary between each pair of consecutive (mean-sorted) components.
-    thresholds = Vector{Float64}(undef, n_regimes - 1)
-    @inbounds for k in 1:(n_regimes - 1)
-        thresholds[k] = _gaussian_decision_boundary(
-            fit.means[k],   fit.vars[k],   fit.weights[k],
-            fit.means[k+1], fit.vars[k+1], fit.weights[k+1])
-    end
+    # Bayes boundaries between consecutive (mean-sorted) components.
+    thresholds = _regime_thresholds(fit)
+    _warn_empty_regimes(thresholds, n_regimes)
     return thresholds
+end
+
+# Regime k covers [lo_k, hi_k) with lo = [-Inf; t], hi = [t; Inf]; it is empty when
+# lo_k ≥ hi_k (an end threshold of ∓Inf, or two equal thresholds). Returns the empty
+# regimes and warns once if there are any.
+function _warn_empty_regimes(thresholds::Vector{Float64}, n_regimes::Int)
+    lo = [-Inf; thresholds]
+    hi = [thresholds; Inf]
+    empty_regimes = findall(k -> lo[k] >= hi[k], 1:n_regimes)
+    isempty(empty_regimes) ||
+        @warn "calibrate_regime_thresholds: regime(s) $(empty_regimes) of $(n_regimes) " *
+              "get an empty log-density interval under the boundary rules (see the " *
+              "docstring), so they receive no emitters; thresholds = $(thresholds). " *
+              "Try a different calibration ROI or fewer regimes."
+    return empty_regimes
 end
 
 # ----------------------------------------------------------------------------
@@ -538,7 +833,7 @@ function _knn_density(X::Matrix{Float64}, k::Int)
         fill!(densities, NaN)
         return densities
     end
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     @inbounds for i in 1:n
         idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), k + 1, true)
         # Distances are sorted ascending and include self (distance 0) as
@@ -593,7 +888,7 @@ function _knn_edges(X::Matrix{Float64}, k::Int)
     if k_use < 1
         return Tuple{Int, Int}[]
     end
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     edges = Set{Tuple{Int, Int}}()
     @inbounds for i in 1:n
         idxs, _ = NearestNeighbors.knn(tree, view(X, :, i), k_use + 1, true)
@@ -782,7 +1077,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
             @inbounds for j in 1:n
                 a = areas[j]
                 if isfinite(a) && a > 0
-                    log_rho[j] = log(1.0 / a)
+                    log_rho[j] = _log_inv_area(a)
                     valid_mask[j] = true
                 else
                     log_rho[j] = NaN

@@ -90,10 +90,19 @@ function _footprint_fill(xs::Vector{Float64}, ys::Vector{Float64},
                          bin::Float64 = 0.2, closing::Int = 3)
     x0, x1 = _raster_bounds(xs, fov[1], fov[2])
     y0, y1 = _raster_bounds(ys, fov[3], fov[4])
-    nx = max(1, ceil(Int, (x1 - x0) / bin) + 1)
-    ny = max(1, ceil(Int, (y1 - y0) / bin) + 1)
-    bx(x) = clamp(floor(Int, (x - x0) / bin) + 1, 1, nx)
-    by(y) = clamp(floor(Int, (y - y0) / bin) + 1, 1, ny)
+    # The raster spans the localizations, clamped to the field of view widened by its
+    # width on each side (_raster_bounds); refuse one too large to allocate before
+    # converting its size to Int.
+    nxf = max(1.0, ceil((x1 - x0) / bin) + 1); nyf = max(1.0, ceil((y1 - y0) / bin) + 1)
+    # 2^26 bins already take about 1.5 GB in the flood fill below.
+    nxf * nyf <= 2.0^26 || throw(ArgumentError(
+        "KdeValleyConfig: the footprint raster over the localizations would need more " *
+        "than 2^26 bins of $(bin) µm; use a smaller fov_um or a larger footprint_bin_um."))
+    nx = Int(nxf); ny = Int(nyf)
+    # Clamp before converting to Int: a point far outside the field of view has a bin
+    # number beyond Int's range.
+    bx(x) = Int(clamp(floor((x - x0) / bin) + 1, 1, nx))
+    by(y) = Int(clamp(floor((y - y0) / bin) + 1, 1, ny))
     occ = falses(nx, ny)
     @inbounds for i in eachindex(xs)
         cell_mask[i] && (occ[bx(xs[i]), by(ys[i])] = true)
@@ -128,7 +137,7 @@ function _kde_valley_footprint(x::Vector{Float64}, y::Vector{Float64},
     @inbounds for i in 1:n
         X[1, i] = x[i]; X[2, i] = y[i]
     end
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     sigma = cfg.sigma_nm / 1000          # nm → µm
     rho = _kde_density(X, tree, sigma; rmax_sigma = cfg.rmax_sigma)
     rho_thr = 10^_kde_leftbase(log10.(rho .+ 1.0);

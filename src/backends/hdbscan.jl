@@ -127,7 +127,7 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
                 n_clusters = 0)
     end
 
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
 
     # --- Step 1: core distances --------------------------------------------
     k_core = min(min_points, n - 1)

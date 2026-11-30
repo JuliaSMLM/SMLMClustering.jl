@@ -34,7 +34,7 @@ end
 function _cell_mask(X::Matrix{Float64}, k_list, rho_thresh::Float64)
     n_total = size(X, 2)
     (isempty(k_list) || n_total <= 1) && return trues(n_total)
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     mask = trues(n_total)
     for K in k_list
         Keff = min(Int(K), n_total - 1)
@@ -49,8 +49,15 @@ end
 
 # ---- Alpha-shape, boundary tracing, polygon geometry -------------------------
 
+# Circumradius of a triangle. A triangle far from zero, relative to its size, is
+# shifted exactly to a local origin first (_exact_shift): from absolute coordinates
+# the squared terms cancel and the radius loses digits. Near zero it is computed
+# as it is.
 function _circumradius(p1, p2, p3)
-    ax, ay = p1; bx, by = p2; cx, cy = p3
+    sx = _exact_shift((p1[1], p2[1], p3[1])); sy = _exact_shift((p1[2], p2[2], p3[2]))
+    ax, ay = p1[1] - sx, p1[2] - sy
+    bx, by = p2[1] - sx, p2[2] - sy
+    cx, cy = p3[1] - sx, p3[2] - sy
     d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
     abs(d) < 1e-30 && return Inf
     a2 = ax^2 + ay^2; b2 = bx^2 + by^2; c2 = cx^2 + cy^2
@@ -100,11 +107,16 @@ function _trace_boundary_loops(boundary_edges::Vector{Tuple{Int,Int}})
     return loops
 end
 
+# Signed shoelace area. A polygon far from zero, relative to its size, is shifted
+# exactly to a local origin first (_exact_shift); near zero it is summed as it is.
 function _polygon_area(verts::Vector{NTuple{2,Float64}})
-    n = length(verts); s = 0.0
+    n = length(verts)
+    cx = n == 0 ? 0.0 : _exact_shift(v[1] for v in verts)
+    cy = n == 0 ? 0.0 : _exact_shift(v[2] for v in verts)
+    s = 0.0
     @inbounds for i in 1:n
         j = i == n ? 1 : i + 1
-        s += verts[i][1] * verts[j][2] - verts[j][1] * verts[i][2]
+        s += (verts[i][1] - cx) * (verts[j][2] - cy) - (verts[j][1] - cx) * (verts[i][2] - cy)
     end
     return s / 2
 end
@@ -175,7 +187,7 @@ function _knn_distances(X::Matrix{Float64}, k::Int)
     n = size(X, 2)
     keff = min(k, n - 1)
     keff < 1 && return zeros(n)
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     _, dists = NearestNeighbors.knn(tree, X, keff + 1, true)
     return Float64[d[end] for d in dists]
 end
@@ -226,7 +238,7 @@ function _relative_core_filter(x::Vector{Float64}, y::Vector{Float64},
     @inbounds for k in 1:m
         X[1, k] = x[idx[k]]; X[2, k] = y[idx[k]]
     end
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     cnt = Vector{Int}(undef, m)
     @inbounds for k in 1:m
         cnt[k] = length(NearestNeighbors.inrange(tree, view(X, :, k), r_um)) - 1

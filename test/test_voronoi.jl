@@ -2,9 +2,7 @@ using SMLMClustering
 using SMLMData
 using Test
 using Random
-
-# Reuse `_make_2d_smld` and `_blob` from test_dbscan.jl (included earlier
-# in runtests.jl so those helpers are already defined at top-level).
+include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
 
 @testset "Voronoi backend" begin
 
@@ -25,119 +23,6 @@ using Random
         @test cfg2.remove_unclustered === true
     end
 
-    if SMLM_TEST_FULL
-    @testset "three well-separated blobs + scattered noise" begin
-        rng = Xoshiro(20260417)
-        σ = 0.010             # 10 nm — tight clusters
-        n_per_blob = 60       # more points per blob → cleaner density statistic
-
-        pts = Tuple{Float64,Float64,Int}[]
-        append!(pts, _blob(rng, 2.0, 2.0, σ, n_per_blob))
-        append!(pts, _blob(rng, 4.0, 2.0, σ, n_per_blob))
-        append!(pts, _blob(rng, 3.0, 4.0, σ, n_per_blob))
-        # 60 scattered "noise" points spread over a 6×6 μm region — their
-        # cells are much larger than blob cells, so they are not "dense".
-        for _ in 1:60
-            push!(pts, (6.0 * rand(rng), 6.0 * rand(rng), 1))
-        end
-        smld = _make_2d_smld(pts; n_datasets = 1)
-        n_in = length(smld.emitters)
-
-        cfg = VoronoiConfig(density_factor = 2.0, min_points = 5,
-                             per_dataset = false)
-        smld_out, info = cluster(smld, cfg)
-
-        @test info isa ClusterInfo
-        @test info.algorithm === :voronoi
-        @test info.n_locs_in == n_in
-        @test info.elapsed_s >= 0
-        @test info.n_clusters == 3
-        @test sum(info.cluster_sizes) == info.n_clustered
-        @test info.n_clustered + info.n_noise == info.n_locs_in
-        # Blob points have cell areas ≪ mean; the great majority should
-        # cluster. Some blob-edge cells clipped by nearby noise points can
-        # exceed the density threshold, so allow a small loss margin.
-        @test info.n_clustered >= 3 * n_per_blob - 20
-        # Noise points should be largely excluded.
-        @test info.n_noise >= 40
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "labels written to emitter.id + remove_unclustered + non-mutating" begin
-        rng = Xoshiro(11)
-        pts = Tuple{Float64,Float64,Int}[]
-        append!(pts, _blob(rng, 1.0, 1.0, 0.005, 40))
-        append!(pts, _blob(rng, 5.0, 5.0, 0.005, 40))
-        # 20 scattered points, area cells much larger → noise.
-        for _ in 1:20
-            push!(pts, (10.0 * rand(rng), 10.0 * rand(rng), 1))
-        end
-        smld = _make_2d_smld(pts; n_datasets = 1)
-        n_in = length(smld.emitters)
-
-        cfg = VoronoiConfig(density_factor = 2.0, min_points = 5,
-                             per_dataset = false)
-        smld_keep, info_keep = cluster(smld, cfg)
-
-        @test length(smld_keep.emitters) == n_in
-        @test info_keep.n_clusters == 2
-        # Input SMLD emitters are NOT mutated (non-mutating semantics).
-        @test all(e -> e.id == 0, smld.emitters)
-        # Output SMLD carries the labels.
-        @test all(e -> e.id in 0:info_keep.n_clusters, smld_keep.emitters)
-        @test any(e -> e.id == 0, smld_keep.emitters)
-        for k in 1:info_keep.n_clusters
-            @test count(e -> e.id == k, smld_keep.emitters) == info_keep.cluster_sizes[k]
-        end
-
-        cfg_rm = VoronoiConfig(density_factor = 2.0, min_points = 5,
-                                per_dataset = false, remove_unclustered = true)
-        smld_rm, info_rm = cluster(smld, cfg_rm)
-        @test info_rm.n_clusters == 2
-        @test length(smld_rm.emitters) == info_rm.n_clustered
-        @test all(e -> e.id != 0, smld_rm.emitters)
-        # Original smld still untouched.
-        @test all(e -> e.id == 0, smld.emitters)
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "per_dataset label namespace is local" begin
-        rng = Xoshiro(21)
-        pts = Tuple{Float64,Float64,Int}[]
-        append!(pts, _blob(rng, 1.0, 1.0, 0.005, 30; dataset = 1))
-        append!(pts, _blob(rng, 3.0, 3.0, 0.005, 30; dataset = 1))
-        # scattered per-dataset noise so blobs stand out in the density map
-        for _ in 1:20
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
-        end
-        append!(pts, _blob(rng, 1.0, 1.0, 0.005, 30; dataset = 2))
-        append!(pts, _blob(rng, 3.0, 3.0, 0.005, 30; dataset = 2))
-        for _ in 1:20
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 2))
-        end
-        smld = _make_2d_smld(pts; n_datasets = 2)
-
-        cfg = VoronoiConfig(density_factor = 2.0, min_points = 5,
-                             per_dataset = true)
-        smld_out, info = cluster(smld, cfg)
-        @test info.n_clusters == 4
-
-        ids_ds1 = sort!(unique(e.id for e in smld_out.emitters if e.dataset == 1 && e.id > 0))
-        ids_ds2 = sort!(unique(e.id for e in smld_out.emitters if e.dataset == 2 && e.id > 0))
-        @test ids_ds1 == [1, 2]
-        @test ids_ds2 == [1, 2]
-
-        # Contrast: per_dataset=false merges same-coordinate blobs across datasets.
-        # Reuse same input — non-mutating semantics preserve original ids.
-        cfg_flat = VoronoiConfig(density_factor = 2.0, min_points = 5,
-                                   per_dataset = false)
-        _, info_flat = cluster(smld, cfg_flat)
-        @test info_flat.n_clusters == 2
-    end
-    end  # SMLM_TEST_FULL
-
     @testset "argument validation" begin
         smld = _make_2d_smld([(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1)])
         @test_throws ArgumentError cluster(smld, VoronoiConfig(density_factor = 0.0))
@@ -147,8 +32,8 @@ using Random
     end
 
     @testset "duplicate coordinates raise ArgumentError" begin
-        # Exact-coincident (x,y) generators cause DelaunayTriangulation.get_area
-        # to raise KeyError; we want a clean ArgumentError before triangulation.
+        # Exactly coincident (x,y) generators have no cell between them; we want a
+        # clean ArgumentError before triangulation.
         pts = [(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1), (1.0, 1.0, 1),
                (0.0, 0.0, 1)]  # duplicate of first point
         smld = _make_2d_smld(pts; n_datasets = 1)
@@ -161,64 +46,238 @@ using Random
         smld2 = _make_2d_smld(pts2; n_datasets = 1)
         cfg2 = VoronoiConfig(density_factor = 2.0, min_points = 1, per_dataset = true)
         @test_throws ArgumentError cluster(smld2, cfg2)
+
+        # 0.0 and -0.0 are the same coordinate (`unique` alone keeps both).
+        sz = _make_2d_smld([(0.0, 0.0, 1), (-0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1)])
+        @test_throws ArgumentError cluster(sz, cfg)
+        @test_throws ArgumentError SMLMClustering._voronoi_areas(sz.emitters)
+        # Points are compared as the Float64 values the cells are computed from.
+        @test SMLMClustering._has_coincident([(big(1.0), 1.0), (nextfloat(big(1.0)), 1.0), (2.0, 3.0)])
+        # A group exactly on one line has no cells with area.
+        line = _make_2d_smld([(y - 1, y, 1) for y in (1.0, 1.01, 1.08)])
+        @test_throws ArgumentError cluster(line, cfg)
+        @test_throws ArgumentError SMLMClustering._voronoi_areas(line.emitters)
     end
 
-    if SMLM_TEST_FULL
-    @testset "degenerate groups (<3 points) are all noise" begin
-        # One dataset with only 2 points; Voronoi can't tessellate → all noise.
-        smld = _make_2d_smld([(0.0, 0.0, 1), (1.0, 1.0, 1)]; n_datasets = 1)
-        cfg = VoronoiConfig(density_factor = 2.0, min_points = 1, per_dataset = false)
-        smld_out, info = cluster(smld, cfg)
-        @test info.n_clusters == 0
-        @test info.n_clustered == 0
-        @test info.n_noise == 2
-        @test all(e -> e.id == 0, smld_out.emitters)
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "empty SMLD" begin
-        smld = _make_2d_smld(Tuple{Float64,Float64,Int}[]; n_datasets = 1)
-        cfg = VoronoiConfig(per_dataset = false)
-        smld_out, info = cluster(smld, cfg)
-        @test info.n_locs_in == 0
-        @test info.n_clusters == 0
-        @test info.n_clustered == 0
-        @test info.n_noise == 0
-        @test isempty(info.cluster_sizes)
-        @test isempty(smld_out.emitters)
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "density_factor threshold behavior" begin
-        # Tight blob (area ≪ mean) + sparse halo. With density_factor=2, blob
-        # survives. With density_factor = a very small fraction, the threshold
-        # becomes huge and almost every point passes as "dense" → the blob
-        # absorbs the halo into a single large cluster.
-        rng = Xoshiro(42)
-        pts = Tuple{Float64,Float64,Int}[]
-        append!(pts, _blob(rng, 2.0, 2.0, 0.005, 50))
-        for _ in 1:50
-            push!(pts, (4.0 * rand(rng), 4.0 * rand(rng), 1))
+    @testset "cell areas: square lattices, rectangle corners, offsets" begin
+        areas(pts) = first(SMLMClustering._voronoi_areas(
+            _make_2d_smld([(x, y, 1) for (x, y) in pts]; n_datasets = 1).emitters))
+        # Square lattices: corner cells are quarters, edge cells halves, interior
+        # cells unit squares. The 2×2 lattice (four corners of a square) is the case
+        # DelaunayTriangulation 1.7 tessellates wrongly for every insertion order (one
+        # cell missing, so cluster threw KeyError, and two halved); the rest guard it.
+        for n in (2, 3, 5), _ in 1:3
+            pts = [(Float64(i), Float64(j)) for i in 0:(n - 1) for j in 0:(n - 1)]
+            w(k) = k in (0, n - 1) ? 0.5 : 1.0
+            @test areas(pts) ≈ [w(i) * w(j) for i in 0:(n - 1) for j in 0:(n - 1)] rtol = 1e-12
         end
-        n_in = length(pts)
-
-        smld_strict = _make_2d_smld(pts; n_datasets = 1)
-        cfg_strict = VoronoiConfig(density_factor = 2.0, min_points = 5,
-                                    per_dataset = false)
-        _, info_strict = cluster(smld_strict, cfg_strict)
-        @test info_strict.n_clusters == 1
-        @test info_strict.n_clustered < n_in   # halo points remain noise
-
-        smld_loose = _make_2d_smld(pts; n_datasets = 1)
-        cfg_loose = VoronoiConfig(density_factor = 0.01, min_points = 5,
-                                   per_dataset = false)
-        _, info_loose = cluster(smld_loose, cfg_loose)
-        # Extremely permissive threshold → (almost) every point is dense, so
-        # one giant component forms; more points get clustered than under strict.
-        @test info_loose.n_clustered > info_strict.n_clustered
+        @test areas([(0.0, 0.0), (2.0, 0.0), (0.0, 1.0), (2.0, 1.0)]) ≈ fill(0.5, 4) rtol = 1e-12
+        # The same square through the exported functions.
+        sq = _make_2d_smld([(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1), (1.0, 1.0, 1)]; n_datasets = 1)
+        _, info = cluster(sq, VoronoiConfig(density_factor = 2.0, min_points = 1))
+        @test info.n_locs_in == 4
+        _, info = cluster(sq, MRFDensityClusterConfig(regime_thresholds = [0.0]))
+        @test info.n_locs_in == 4
+        # A 50 nm cluster shifted by 1 cm and by 10 cm keeps its cell areas (computed
+        # from absolute coordinates they were off by about 1% and 100%).
+        rng = Xoshiro(11)
+        base = [(0.05 * randn(rng), 0.05 * randn(rng)) for _ in 1:500]
+        a0 = areas(base)
+        for off in (1e4, 1e5)
+            @test maximum(abs.(areas([(x + off, y + off) for (x, y) in base]) .- a0) ./ a0) < 1e-6
+        end
+        # Ring area, polygon area and circumradius of a unit right triangle at 1e8.
+        t = [(1e8, 1e8), (1e8 + 1, 1e8), (1e8, 1e8 + 1)]
+        @test SMLMClustering._ring_area(t) == 0.5
+        @test SMLMClustering.EdgeClassify._polygon_area(t) == 0.5
+        @test SMLMClustering.EdgeClassify._circumradius(t...) ≈ sqrt(0.5) rtol = 1e-12
+        # Near zero nothing is shifted: a sliver with a vertex at 1e-17 keeps its area
+        # and radius (a shift to its first vertex would merge two vertices).
+        s = [(1.0, 1.0), (0.0, 0.0), (1e-17, 0.0)]
+        @test SMLMClustering._ring_area(s) == 5e-18
+        @test SMLMClustering.EdgeClassify._polygon_area(s) == 5e-18
+        @test SMLMClustering.EdgeClassify._circumradius(s...) ≈ 1.0 rtol = 1e-12
+        @test isfinite(SMLMClustering._exact_shift([1e308, nextfloat(1e308)]))
+        # An exactly collinear ring cannot bound a cell, whatever its rounded area.
+        @test isempty(build_mask([[(y - 1, y) for y in (1.0, 1.01, 1.08)]]))
+        @test length(build_mask([s])) == 1
+        # A ring whose first edge is subnormal is still a rectangle, in every rotation.
+        r = [(0.0, 0.0), (nextfloat(0.0), 0.0), (1.0, 0.0), (1.0, 0.25), (0.0, 0.25)]
+        @test all(SMLMClustering.region_area(build_mask([circshift(r, k)])) == 0.25 for k in 0:4)
+        # Extreme scales: a collinear ring near 1e154 (where orient2's products overflow)
+        # is collinear, and a ring near 1e-162 (whose squared distances would underflow) is not.
+        big_line = [(ldexp(t - 1.5, 513), ldexp(t - 1.51, 513)) for t in (1.5, 1.503, 1.9375, 1.0625)]
+        @test SMLMClustering._collinear(big_line)
+        t = 1.5e-162
+        @test !any(SMLMClustering._collinear(circshift([(t, t), (2t, 2t), (0.0, 2t), (0.0, 0.0)], k)) for k in 0:3)
+        # Exact at any dynamic range: where orient2 itself underflows, an exact rational
+        # check decides (a triangle of area 1 spanning 2^538 to 2^-484, and a collinear
+        # ring spanning 2^543 to 2^-461).
+        x = 2.0^538
+        tri1 = [(x, 0.0), (prevfloat(x), 0.0), (x, 2.0^-484)]
+        @test !any(SMLMClustering._collinear(circshift(tri1, k)) for k in 0:2)
+        @test all(SMLMClustering.region_area(build_mask([circshift(tri1, k)])) == 1.0 for k in 0:2)
+        wide_line = [(ldexp(t, 543), ldexp(1 + 9t, -461)) for t in (-2.0^-24, 27 * 2.0^-14, 27 * 2.0^-49)]
+        @test all(SMLMClustering._collinear(circshift(wide_line, k)) for k in 0:2)
+        # orient2 returns a tiny nonzero (nextfloat(0.0)) on this exactly collinear ring:
+        # the exact check, not that rounded value, must decide.
+        tiny_line = [(ldexp(t, 10), ldexp(1 + 9t, -994)) for t in (-2.0^-24, 27 * 2.0^-14, 27 * 2.0^-49)]
+        @test all(SMLMClustering._collinear(circshift(tiny_line, k)) for k in 0:2)
     end
-    end  # SMLM_TEST_FULL
+
+    @testset "cell areas against exact rational cells" begin
+        # Exact reference: the convex hull cut by the bisector toward every other
+        # generator, in rational arithmetic (Float64 inputs are exact rationals).
+        function exact_cells(pts)
+            P = [(Rational{BigInt}(x), Rational{BigInt}(y)) for (x, y) in pts]
+            cross(o, a, b) = (a[1] - o[1]) * (b[2] - o[2]) - (a[2] - o[2]) * (b[1] - o[1])
+            chain(S) = foldl(S; init = eltype(P)[]) do h, p
+                while length(h) >= 2 && cross(h[end - 1], h[end], p) <= 0
+                    pop!(h)
+                end
+                push!(h, p)
+            end
+            S = sort(P)
+            lo = chain(S); hi = chain(reverse(S))
+            hull = vcat(lo[1:(end - 1)], hi[1:(end - 1)])
+            map(eachindex(P)) do j
+                poly = hull; p = P[j]
+                for (k, q) in pairs(P)
+                    k == j && continue
+                    n = (q[1] - p[1], q[2] - p[2]); half = (n[1]^2 + n[2]^2) / 2
+                    side(v) = (v[1] - p[1]) * n[1] + (v[2] - p[2]) * n[2] - half
+                    out = eltype(P)[]
+                    for (i, a) in pairs(poly)
+                        b = poly[mod1(i + 1, length(poly))]; fa, fb = side(a), side(b)
+                        fa <= 0 && push!(out, a)
+                        if fa * fb < 0
+                            t = fa / (fa - fb)
+                            push!(out, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
+                        end
+                    end
+                    poly = out
+                end
+                Float64(abs(sum(poly[i][1] * poly[mod1(i + 1, end)][2] -
+                                poly[mod1(i + 1, end)][1] * poly[i][2] for i in eachindex(poly))) / 2)
+            end
+        end
+        areas(pts) = first(SMLMClustering._voronoi_cell_areas(pts))
+        relerr(pts) = maximum(abs.(areas(pts) ./ exact_cells(pts) .- 1))
+        # Points on a ring: DelaunayTriangulation's clipping threw KeyError for
+        # regular polygons, among them a decagon centered at (100, 100).
+        @test relerr([(100 + cospi(2j / 10), 100 + sinpi(2j / 10)) for j in 0:9]) < 1e-12
+        rng = Xoshiro(5)
+        for _ in 1:40
+            n = rand(rng, 4:12); θ = 2π * rand(rng); r = 10.0^rand(rng, -2:1)
+            o = rand(rng, (0.0, 1.0, 5.0, 100.0))
+            ring = [(o + r * cos(θ + 2π * j / n), o + r * sin(θ + 2π * j / n)) for j in 1:n]
+            @test maximum(abs.(areas(ring) ./ (r^2 * sin(2π / n) / 2) .- 1)) < 1e-9
+        end
+        # Small cells at a hull corner, 3.9 nm apart in a 10 µm field: the library gave
+        # one of them no area, and with one more point 35% of it.
+        d = 1 / 256
+        @test relerr([(10.0, 10.0), (0.0, 10.0), (10.0, 0.0), (10 + d, 3d), (10 + d, 2d)]) < 1e-12
+        @test relerr([(10.0, 10.0), (0.0, 10.0), (10.0, 0.0), (10 + 3d, 0.0), (10 + d, 3d), (10 + d, 2d)]) < 1e-12
+        # A 1e-6 µm² cell in a 10 cm field: summing its area from absolute coordinates
+        # made it 43% too large.
+        L = 100000.0; c = L / 2
+        @test relerr([(0.0, 0.0), (L, 0.0), (0.0, L), (L, L), (c, c),
+                      (c + 0.001, c), (c - 0.001, c), (c, c + 0.001), (c, c - 0.001)]) < 1e-6
+        # A small cell at one end of a long thin hull: a cut point placed from the far
+        # end of the edge made it 1.8% too large at 1 cm (191% at 10 cm).
+        for L in (1e3, 1e4)
+            @test relerr([(0.0, 0.0), (0.001, 0.001), (L, L), (L, L + 0.001)]) < 1e-6
+        end
+        # At 10 cm the same group is within 1e-8 of its length of a line: rejected.
+        @test_throws ArgumentError areas([(0.0, 0.0), (0.001, 0.001), (1e5, 1e5), (1e5, 1e5 + 0.001)])
+        # A near-collinear group on which DelaunayTriangulation stalled once its
+        # coordinates were shifted, and a thin hull on which its representative-point
+        # recomputation took seconds.
+        @test relerr([(30000.0, 30000.0), (36666.666666666664, 41333.33333333334),
+                      (43333.333333333336, 52666.66666666667), (50000.0, 64000.0),
+                      (50000.0, 65250.0)]) < 1e-12
+        @test relerr([(0.0, 0.0), (500.0, 0.001), (1000.0, 0.0)]) < 1e-9
+        # Near-collinear groups on which DelaunayTriangulation, from some insertion
+        # orders, missed an edge (a cell four times too large), threw, or did not
+        # finish; the triangulation now starts from a wide triangle.
+        g = [(100000.0 + 4000k, 100000.0 + 6800k) for k in 0:5]
+        g[2] = (104000.0, prevfloat(106800.0)); push!(g, (120000.0, 134625.0))
+        @test relerr(g) < 1e-12
+        @test relerr([(x - 40000.0, y) for (x, y) in [(30000.0, 30000.0),
+                      (36666.666666666664, 41333.33333333334), (43333.333333333336, 52666.66666666667),
+                      (50000.0, 64000.0), (50000.0, 65250.0)]]) < 1e-12
+        # The cells use a local random number generator: the global one is not advanced.
+        Random.seed!(1); areas(g); r1 = rand()
+        Random.seed!(1); @test rand() == r1
+        # Groups within about 1e-8 to 1e-7 of their span of a line raise ArgumentError instead
+        # of stalling or coming back wrong: a noise-free line in a 100 µm field (it
+        # stalled about half the time from random insertion orders), and an integer line
+        # with one point 1e5 ulps off it. A line with 1e-6 relative noise passes.
+        nf = [(16.74714745214165, 10.757796219331365), (16.74700711313415, 10.756028417842954),
+              (16.71834252545104, 10.394950612943944), (16.73538594194587, 10.609640581066527),
+              (16.731446402341028, 10.560015575866528), (16.770214733530395, 11.048366710730487)]
+        @test_throws ArgumentError areas(nf)
+        il = [(Float64(i), 2.0i + 1) for i in 1:8]; il[4] = (il[4][1], il[4][2] + 1e5 * eps(il[4][2]))
+        @test_throws ArgumentError areas(il)
+        @test relerr([(t, 0.5t + 3 + 1e-6 * t * randn(rng)) for t in (1.0, 2.5, 3.0, 4.75, 6.0, 8.0)]) < 1e-6
+        # The guard depends on the group's span, not on where it sits: two pairs 2.8 nm
+        # apart across 8.192 mm pass at every exact translation (at 8192 the earlier
+        # scale, set by the largest coordinate, rejected them).
+        w = 2.0^-9
+        for o in (0.0, 8192.0, 8193.0)
+            @test relerr([(o, 0.0), (o + w, w), (o + 8192.0, 0.0), (o + 8192 - w, w)]) < 1e-9
+        end
+        # Coordinates out of range raise ArgumentError: non-finite, more than 1e150 from
+        # the middle of the group's range on either axis, or a nonzero coordinate below
+        # 2^-200 of the span.
+        @test_throws ArgumentError areas([(0.0, 0.0), (1.0, 0.0), (0.0, Inf)])
+        @test_throws ArgumentError areas([(0.0, 0.0), (1e160, 0.0), (0.0, 1e160)])
+        @test_throws ArgumentError areas([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1e-320, 0.5)])
+        d = 2.0^-280
+        @test_throws ArgumentError areas([(1.0, 0.0), (0.0, 1.0), (d, 0.0), (-2d, d), (0.0, 2d), (2d, -2d)])
+        # A nonzero coordinate that scaling would flush to zero is out of range too.
+        @test_throws ArgumentError areas([(0.0, 0.0), (nextfloat(0.0), 0.0), (2.0, 0.0), (0.0, 2.0)])
+        # The 1e150 limit is measured from the middle of each axis's range, wherever the
+        # group sits: a rectangle 1.5e150 wide with a corner at zero keeps its quarter
+        # areas (to rounding), and one 2.1e150 wide is out of range.
+        q = areas([(0.0, 0.0), (1.5e150, 0.0), (0.0, 1e149), (1.5e150, 1e149)])
+        @test length(q) == 4 && all(isapprox.(q, 3.75e298; rtol = 1e-12))
+        @test_throws ArgumentError areas([(0.0, 0.0), (2.1e150, 0.0), (0.0, 1e149), (2.1e150, 1e149)])
+        # A half-range that rounds onto 1e150 is decided exactly: just above is out.
+        L = 1e150
+        @test_throws ArgumentError areas([(-eps(L) / 2, 0.0), (2L, 0.0), (-eps(L) / 2, L), (2L, L)])
+        q = areas([(0.0, 0.0), (2L, 0.0), (0.0, L), (2L, L)])
+        @test length(q) == 4 && all(>(0), q)
+        # A subnormal span is scaled without overflow; its areas underflow to zero.
+        L = 2.0^-1024
+        @test areas([(0.0, 0.0), (L, 0.0), (0.0, L)]) == zeros(3)
+        # The sign of a zero and the order of the points change nothing: the start
+        # triangle, and with it the near-line decision, depend only on the point set.
+        pz(z) = [(0.0, 0.0), (z, 4096.0), (0.0, 8192.0), (3 / 4096, 4096 + 1 / 256)]
+        @test areas(pz(-0.0)) == areas(pz(0.0))
+        @test relerr(pz(0.0)) < 1e-12
+        q = pz(0.0)
+        @test all(isapprox.(areas(q[[3, 1, 4, 2]]), areas(q)[[3, 1, 4, 2]]; rtol = 1e-12))  # cut order may differ
+        # On a grid (cocircular points) the triangulation, and so the Delaunay edges the
+        # Voronoi clustering links cells by, are the same for every order of the points.
+        grid = [(Float64(i), Float64(j)) for i in 0:3 for j in 0:3]
+        edges(p, perm) = Set(Set(perm[[e...]]) for e in SMLMClustering.DelaunayTriangulation.each_solid_edge(
+            last(SMLMClustering._voronoi_cell_areas(p[perm]))))
+        @test all(edges(grid, randperm(Xoshiro(r), 16)) == edges(grid, collect(1:16)) for r in 1:20)
+        # Points on hull edges are dropped from the polygon that is cut; the cells stay.
+        @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
+              [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
+        strip = vcat([(2.0 * i, 0.0) for i in 0:10], [(2.0 * i, 0.05) for i in 0:10],
+                     [(20 * rand(rng), 0.05 * rand(rng)) for _ in 1:10])
+        @test relerr(strip) < 1e-9
+        # Random sets: uniform, and a 10 nm cluster far out in a field that contains zero.
+        for _ in 1:30
+            u = [(rand(rng), rand(rng)) for _ in 1:rand(rng, 3:25)]
+            @test relerr(u) < 1e-11
+            f = vcat([(1e4 * rand(rng), 1e4 * rand(rng)) for _ in 1:10],
+                     [(9000 + 0.01 * randn(rng), 9000 + 0.01 * randn(rng)) for _ in 1:8])
+            @test relerr(f) < 1e-6
+        end
+    end
 
 end

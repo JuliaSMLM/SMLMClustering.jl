@@ -14,7 +14,9 @@ per-emitter class lives **only** in `info.class` (with the `in_cell` / `interior
 accessors) — it is deliberately *not* mirrored into the metadata, because a
 per-emitter side-list desyncs the moment a downstream step subsets emitters. The
 coordinate method is the computational core and returns the `info` directly;
-`fov_um = (xmin, xmax, ymin, ymax)` in µm.
+`fov_um = (xmin, xmax, ymin, ymax)` in µm, finite. Coordinates, converted to `Float64`,
+must be finite and at most 1e150 from the middle of their range on each axis;
+otherwise `ArgumentError`.
 """
 function classify_emitters(smld::SMLMData.BasicSMLD, cfg::AbstractEdgeClassifyConfig)
     n = length(smld.emitters)
@@ -43,6 +45,7 @@ function classify_emitters(x_um::AbstractVector{<:Real}, y_um::AbstractVector{<:
     length(x_um) == length(y_um) ||
         throw(ArgumentError("x_um and y_um must have equal length"))
     fov = (Float64(fov_um[1]), Float64(fov_um[2]), Float64(fov_um[3]), Float64(fov_um[4]))
+    all(isfinite, fov) || throw(ArgumentError("fov_um must be finite (got $fov_um)"))
     fov[1] < fov[2] ||
         throw(ArgumentError("fov_um requires xmin < xmax (got $(fov[1]) >= $(fov[2]))"))
     fov[3] < fov[4] ||
@@ -50,6 +53,7 @@ function classify_emitters(x_um::AbstractVector{<:Real}, y_um::AbstractVector{<:
     validate(cfg)
     t0 = time_ns()
     x = collect(Float64, x_um); y = collect(Float64, y_um)
+    _check_coords(x, y)                   # finite, in range: see _check_coords
     raw = _classify(x, y, fov, cfg)
     return _build_info(raw, cfg, fov, t0)
 end
