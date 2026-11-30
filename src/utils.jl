@@ -106,11 +106,11 @@ function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
     return _voronoi_cell_areas(pts)
 end
 
-# True when two of the points coincide. Coordinates compare as numbers, so 0.0 and
-# -0.0 are the same coordinate (`unique` alone, which uses isequal, keeps both).
-# NaN is not a valid coordinate.
+# True when two of the points coincide as the Float64 values the cells are computed
+# from. Coordinates compare as numbers, so 0.0 and -0.0 are the same coordinate
+# (`unique` alone, which uses isequal, keeps both). NaN is not a valid coordinate.
 _has_coincident(pts) =
-    length(unique(p -> (p[1] + zero(p[1]), p[2] + zero(p[2])), pts)) < length(pts)
+    length(unique(p -> (Float64(p[1]) + 0.0, Float64(p[2]) + 0.0), pts)) < length(pts)
 
 # Clipped Voronoi cell areas (μm²) of distinct 2D points, and the Delaunay
 # triangulation they come from (vertex j is pts[j]; its coordinates are shifted and
@@ -129,10 +129,11 @@ _has_coincident(pts) =
 #
 # Coordinates are promoted to Float64. Points whose bounding box lies far from zero,
 # relative to its size, are shifted to center it on the origin (_exact_shift), which
-# loses nothing. The cells are cut in these coordinates, and each cell's area is
-# summed around the cell's own center when that shift is exact (_shoelace), so a
-# small cell far from zero keeps its digits. (In 0.4.3, 10 nm cells were wrong by
-# about 1% at 1 cm from zero, and by up to 100% at 10 cm.)
+# loses nothing, and then scaled by a power of two (below), which loses nothing
+# either. The cells are cut in these coordinates, each cell's area is summed around
+# the cell's own center when that shift is exact (_shoelace), so a small cell far
+# from zero keeps its digits, and the area is scaled back. (In 0.4.3, 10 nm cells
+# were wrong by about 1% at 1 cm from zero, and by up to 100% at 10 cm.)
 #
 # The triangulation needs more care. DelaunayTriangulation's predicates are exact,
 # but it keeps a representative point inside the triangulation in rounded arithmetic
@@ -141,38 +142,56 @@ _has_coincident(pts) =
 # order away from it. On groups that lie close to a line, from random insertion orders
 # (0.4.3), it then missed edges (cells up to 80 times too large), threw, or did not
 # finish, about half the time for noise-free lines. So it is given the shifted points
-# scaled by a power of two to an extent of about 1 (exact), an insertion order that
-# starts from the widest triangle it can find (_wide_start_order) with a local random
-# number generator (results neither depend on nor advance the global one), and only
-# groups whose widest triangle is clearly not flat: a group that lies on one line, or
-# within about 1e-7 of its extent of one, has no cells worth the name and raises
-# ArgumentError. Its final recomputation of a representative point is skipped
+# scaled by a power of two so that the group's span (the longer side of its bounding
+# box) is in [1, 2) (exact, and the same for every translation of the group), an
+# insertion order that starts from the widest triangle it can find
+# (_wide_start_order) with a local random number generator (results neither depend
+# on nor advance the global one), and only groups whose widest triangle is clearly
+# not flat: a group that lies on one line, or within about 1e-8 to 1e-7 of its span
+# of one, has no cells worth the name and raises ArgumentError. Its final
+# recomputation of a representative point is skipped
 # (`recompute_representative_points = false`): nothing here uses that point, and on a
 # long thin hull it took seconds. Exactly coincident points are rejected by the
 # callers.
 #
-# Limit: a cell w wide at distance |x| from the local origin carries a relative area
-# error of about 1e-16·|x|/w from the rounded cut points, so only cells far thinner
-# than any real spacing of localizations come out wrong (1e-9 for a 1 nm cell 10 mm
-# out). The cost is O(n·h) for h hull corners: every cell starts from the hull.
+# Coordinates must be finite and at most 1e150 (squares stay finite), and each
+# scaled coordinate either zero or at least 2^-200 of the span (the triangulation's
+# predicates multiply four of them); anything else raises ArgumentError.
+#
+# Limit: the cut points are rounded at the scale of the hull, so a cell w wide in a
+# group of span L carries a relative area error of up to about 1e-16·L/w: at most
+# 1e-9 for a cell 1 nm wide in a field 1 cm across, and only cells far thinner than
+# any real spacing of localizations come out wrong. The cost is O(n·h) for h hull
+# corners: every cell starts from the hull.
 function _voronoi_cell_areas(pts::AbstractVector)
     DT = DelaunayTriangulation
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
-    s = 2.0^(-exponent(maximum(p -> max(abs(p[1]), abs(p[2])), local_pts)))
-    Q = [(x * s, y * s) for (x, y) in local_pts]                     # extent in [1/2, 1)
+    range_error() = ArgumentError(
+        "Voronoi cells: coordinates must be finite, at most 1e150 in size, and either " *
+        "zero or not smaller than 2^-200 of the group's span.")
+    inrange(v) = isfinite(v) && abs(v) <= 1e150
+    all(p -> inrange(p[1]) && inrange(p[2]), local_pts) || throw(range_error())
+    xlo, xhi = extrema(first, local_pts); ylo, yhi = extrema(last, local_pts)
+    s = 2.0^(-exponent(max(xhi - xlo, yhi - ylo)))
+    Q = [(x * s, y * s) for (x, y) in local_pts]                     # span in [1, 2)
+    small_ok(q) = q == 0 || abs(q) >= 2.0^-200
+    (isfinite(s) && all(q -> small_ok(q[1]) && small_ok(q[2]), Q)) || throw(range_error())
     rng = Random.Xoshiro(0)
     order = _wide_start_order(Q, rng)
     abs(AdaptivePredicates.orient2(Q[order[1]], Q[order[2]], Q[order[3]])) / 2 <= 2 * sqrt(eps()) &&
         throw(ArgumentError(
             "Voronoi cells: the $(length(pts)) points of a group lie on one line, or " *
-            "within about 1e-7 of their extent of one, so their cells cannot be computed."))
+            "within about 1e-8 to 1e-7 of their span of one, so their cells cannot be computed."))
     tri = DT.triangulate(Q; insertion_order = order, rng = rng,
                          recompute_representative_points = false)
-    hull = _hull_corners([local_pts[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
+    # The cells are cut in the same scaled coordinates (scaling by a power of two is
+    # exact) and each area is scaled back, so a group of any span in range keeps
+    # its digits.
+    hull = _hull_corners([Q[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
     a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
-    areas = [_clipped_cell_area!(a, b, hull, local_pts, tri, j) for j in eachindex(local_pts)]
+    areas = [_clipped_cell_area!(a, b, hull, Q, tri, j) / s / s for j in eachindex(Q)]
     return (areas, tri)
 end
 

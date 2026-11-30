@@ -51,6 +51,8 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         sz = _make_2d_smld([(0.0, 0.0, 1), (-0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1)])
         @test_throws ArgumentError cluster(sz, cfg)
         @test_throws ArgumentError SMLMClustering._voronoi_areas(sz.emitters)
+        # Points are compared as the Float64 values the cells are computed from.
+        @test SMLMClustering._has_coincident([(big(1.0), 1.0), (nextfloat(big(1.0)), 1.0), (2.0, 3.0)])
         # A group exactly on one line has no cells with area.
         line = _make_2d_smld([(y - 1, y, 1) for y in (1.0, 1.01, 1.08)])
         @test_throws ArgumentError cluster(line, cfg)
@@ -185,7 +187,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # The cells use a local random number generator: the global one is not advanced.
         Random.seed!(1); areas(g); r1 = rand()
         Random.seed!(1); @test rand() == r1
-        # Groups within about 1e-7 of their extent of a line raise ArgumentError instead
+        # Groups within about 1e-8 to 1e-7 of their span of a line raise ArgumentError instead
         # of stalling or coming back wrong: a noise-free line in a 100 µm field (it
         # stalled about half the time from random insertion orders), and an integer line
         # with one point 1e5 ulps off it. A line with 1e-6 relative noise passes.
@@ -196,6 +198,20 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         il = [(Float64(i), 2.0i + 1) for i in 1:8]; il[4] = (il[4][1], il[4][2] + 1e5 * eps(il[4][2]))
         @test_throws ArgumentError areas(il)
         @test relerr([(t, 0.5t + 3 + 1e-6 * t * randn(rng)) for t in (1.0, 2.5, 3.0, 4.75, 6.0, 8.0)]) < 1e-6
+        # The guard depends on the group's span, not on where it sits: two pairs 2.8 nm
+        # apart across 8.192 mm pass at every exact translation (at 8192 the earlier
+        # scale, set by the largest coordinate, rejected them).
+        w = 2.0^-9
+        for o in (0.0, 8192.0, 8193.0)
+            @test relerr([(o, 0.0), (o + w, w), (o + 8192.0, 0.0), (o + 8192 - w, w)]) < 1e-9
+        end
+        # Coordinates out of range raise ArgumentError: non-finite, beyond 1e150, or a
+        # nonzero coordinate below 2^-200 of the span.
+        @test_throws ArgumentError areas([(0.0, 0.0), (1.0, 0.0), (0.0, Inf)])
+        @test_throws ArgumentError areas([(0.0, 0.0), (1e160, 0.0), (0.0, 1e160)])
+        @test_throws ArgumentError areas([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1e-320, 0.5)])
+        d = 2.0^-280
+        @test_throws ArgumentError areas([(1.0, 0.0), (0.0, 1.0), (d, 0.0), (-2d, d), (0.0, 2d), (2d, -2d)])
         # Points on hull edges are dropped from the polygon that is cut; the cells stay.
         @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
               [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]

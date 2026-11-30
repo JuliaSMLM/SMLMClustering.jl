@@ -113,8 +113,9 @@ given `id` only identifies a unique cluster together with its `dataset`.
 - **Tiny groups become noise.** A tessellation needs at least 3 non-collinear
   points, so any group with fewer than 3 localizations is tagged all-noise
   (`id = 0`) and contributes no cluster. A larger group whose localizations all
-  lie on one line, or within about 1e-7 of their extent of one, has no cells that
-  can be computed and raises an `ArgumentError`.
+  lie on one line, or within about 1e-8 to 1e-7 of their span of one, has no cells
+  that can be computed and raises an `ArgumentError`; so does a group with
+  non-finite coordinates or coordinates beyond 1e150.
 - **Exact duplicates are rejected.** A group containing exact-duplicate `(x, y)`
   coordinate pairs raises an `ArgumentError` (coincident generators have no cell
   between them; `0.0` and `-0.0` count as the same coordinate). Deduplicate input

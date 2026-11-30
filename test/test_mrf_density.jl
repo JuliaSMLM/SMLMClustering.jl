@@ -699,7 +699,8 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         smld = _make_2d_smld([(0.0, 0.0, 1), (2.0, 0.0, 1), (0.0, 2.0, 1), (2.0, 2.0, 1), (0.8, 1.1, 1)])
         _, info = cluster(smld, MRFDensityClusterConfig(regime_thresholds = [-0.6705411482266566]))
         @test info.n_clusters == 1 && info.n_clustered == 5
-        smld = _make_2d_smld([(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1e-308, 1), (1.0, 1e-308, 1), (2.0, 1.0, 1)])
+        h = 2.0^-520     # a group 1e-156 µm across: its cells are below 1/floatmax
+        smld = _make_2d_smld([(0.0, 0.0, 1), (h, 0.0, 1), (0.0, h, 1), (h, h, 1), (2h, h, 1)])
         lr = SMLMClustering._log_density_values(smld, :voronoi, 20)
         @test all(isfinite, lr)
         @test isfinite(only(calibrate_regime_thresholds(smld; n_regimes = 2, density_estimator = :voronoi)))
