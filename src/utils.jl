@@ -127,10 +127,12 @@ _has_coincident(pts) =
 # digits (a 1e-6 µm² cell 50 mm from zero came out 43% too large).
 #
 # Coordinates are promoted to Float64. The triangulation is built from them as they
-# are: its predicates are exact, so a shift gains nothing there, and
-# DelaunayTriangulation stalled on a near-collinear group once shifted. Its final
-# recomputation of a representative point is skipped (`recompute_representative_points
-# = false`): nothing here uses that point, and on a long thin hull it took seconds.
+# are (its predicates are exact, so a shift gains nothing there), in an insertion
+# order that starts from a wide triangle (_wide_start_order) and with a local random
+# number generator, so results do not depend on, or advance, the global one. Its
+# final recomputation of a representative point is skipped
+# (`recompute_representative_points = false`): nothing here uses that point, and on a
+# long thin hull it took seconds.
 # The cells are cut in shifted coordinates: points whose bounding box lies far from
 # zero, relative to its size, are shifted to center it on the origin (_exact_shift),
 # which loses nothing, and each cell's area is summed around the cell's own center
@@ -154,11 +156,30 @@ function _voronoi_cell_areas(pts::AbstractVector)
     _collinear(local_pts) && throw(ArgumentError(
         "Voronoi cells: all $(length(pts)) points of a group lie on one line, so " *
         "their cells have no area."))
-    tri = DT.triangulate(collect(zip(xs, ys)); recompute_representative_points = false)
+    P = collect(zip(xs, ys)); rng = Random.Xoshiro(0)
+    tri = DT.triangulate(P; insertion_order = _wide_start_order(P, rng), rng = rng,
+                         recompute_representative_points = false)
     hull = _hull_corners([local_pts[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
     a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
     areas = [_clipped_cell_area!(a, b, hull, local_pts, tri, j) for j in eachindex(local_pts)]
     return (areas, tri)
+end
+
+# An insertion order for DelaunayTriangulation that starts from a wide triangle: the
+# lowest point (smallest x, then y), the point farthest from it, and the point
+# farthest from the line through those two (largest |orient2|; not on it, since the
+# points are not all collinear); the rest follow in a pseudo-random order from `rng`.
+# DelaunayTriangulation builds its first triangle from the first three points and
+# keeps a representative point inside the triangulation in rounded arithmetic; from a
+# nearly flat first triangle that point can fall outside, and on near-collinear
+# groups the triangulation then missed an edge, threw, or did not finish
+# (DelaunayTriangulation 1.7.0, random insertion orders).
+function _wide_start_order(P::Vector{NTuple{2,Float64}}, rng)
+    n = length(P)
+    i = argmin(m -> P[m], 1:n)
+    j = argmax(m -> (P[m][1] - P[i][1])^2 + (P[m][2] - P[i][2])^2, 1:n)
+    k = argmax(m -> abs(AdaptivePredicates.orient2(P[i], P[j], P[m])), 1:n)
+    return [i; j; k; [m for m in Random.randperm(rng, n) if m != i && m != j && m != k]]
 end
 
 # The corners of a convex hull given with its vertices in order (the hull list

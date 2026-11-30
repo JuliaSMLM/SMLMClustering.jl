@@ -177,6 +177,18 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
                       (43333.333333333336, 52666.66666666667), (50000.0, 64000.0),
                       (50000.0, 65250.0)]) < 1e-12
         @test relerr([(0.0, 0.0), (500.0, 0.001), (1000.0, 0.0)]) < 1e-9
+        # Near-collinear groups on which DelaunayTriangulation, from some insertion
+        # orders, missed an edge (a cell four times too large), threw, or did not
+        # finish; the triangulation now starts from a wide triangle.
+        g = [(100000.0 + 4000k, 100000.0 + 6800k) for k in 0:5]
+        g[2] = (104000.0, prevfloat(106800.0)); push!(g, (120000.0, 134625.0))
+        @test relerr(g) < 1e-12
+        @test relerr([(x - 40000.0, y) for (x, y) in [(30000.0, 30000.0),
+                      (36666.666666666664, 41333.33333333334), (43333.333333333336, 52666.66666666667),
+                      (50000.0, 64000.0), (50000.0, 65250.0)]]) < 1e-12
+        # The cells use a local random number generator: the global one is not advanced.
+        Random.seed!(1); areas(g); r1 = rand()
+        Random.seed!(1); @test rand() == r1
         # Points on hull edges are dropped from the polygon that is cut; the cells stay.
         @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
               [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
