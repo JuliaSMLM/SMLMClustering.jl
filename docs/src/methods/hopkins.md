@@ -62,7 +62,7 @@ independent repeats.
 | `seed` | `nothing` | — | when set (`Int`), seeds an internal `Xoshiro` for reproducibility; when `nothing`, uses the global RNG |
 | `use_3d` | `false` | — | include the z-coordinate and use $d = 3$ in the formula |
 | `per_dataset` | `true` | — | when `true`, compute Hopkins per dataset and report the across-dataset mean as `statistic`; when `false`, pool all emitters into a single $H$ |
-| `region` | `nothing` | — | observation window for the uniform **reference** points (2D). `nothing` = data bounding box; a polygon `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; `:metadata` = read `smld.metadata["edge_outer_polygon"]` (written by `classify_emitters`); `Dict(dataset_id => polygon)` = per dataset. Incompatible with `use_3d = true` |
+| `region` | `nothing` | — | observation window for the uniform **reference** points (2D). `nothing` = data bounding box; a polygon `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; a multi-cell mask `Vector{CellPolygon}` = inside its cells, outside their holes; `:metadata` = read `smld.metadata["edge_cells"]`, or failing that `smld.metadata["edge_outer_polygon"]` (written by `classify_emitters`); `Dict(dataset_id => polygon)` = per dataset. Every polygon and ring needs at least 3 finite vertices, and the region's bounding box and the data must together be finite and at most 1e150 from the middle of their range on each axis (`ArgumentError` otherwise). Incompatible with `use_3d = true` |
 
 Validated at dispatch entry: `n_samples ≥ 1` and `random_repeats ≥ 1`, else an
 `ArgumentError` is raised.

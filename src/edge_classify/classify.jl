@@ -45,6 +45,7 @@ function classify_emitters(x_um::AbstractVector{<:Real}, y_um::AbstractVector{<:
     length(x_um) == length(y_um) ||
         throw(ArgumentError("x_um and y_um must have equal length"))
     fov = (Float64(fov_um[1]), Float64(fov_um[2]), Float64(fov_um[3]), Float64(fov_um[4]))
+    all(isfinite, fov) || throw(ArgumentError("fov_um must be finite (got $fov_um)"))
     fov[1] < fov[2] ||
         throw(ArgumentError("fov_um requires xmin < xmax (got $(fov[1]) >= $(fov[2]))"))
     fov[3] < fov[4] ||

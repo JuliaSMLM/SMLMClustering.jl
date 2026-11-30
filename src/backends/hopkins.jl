@@ -52,9 +52,15 @@ Repeats are averaged.
   bounding box makes data that is uniform inside a non-convex boundary read as
   *falsely* clustered. Options: `nothing` → the data bounding box (default); a
   polygon `Vector{NTuple{2,Float64}}` → references are rejection-sampled inside it;
-  `:metadata` → use the polygon at `smld.metadata["edge_outer_polygon"]` (written
-  by `classify_emitters` — the pipeline channel); `Dict(dataset_id => polygon)` →
+  a multi-cell mask `Vector{CellPolygon}` → inside its cells (outside their holes);
+  `:metadata` → the mask at `smld.metadata["edge_cells"]`, or failing that the
+  polygon at `smld.metadata["edge_outer_polygon"]` (both written by
+  `classify_emitters` — the pipeline channel); `Dict(dataset_id => polygon)` →
   one polygon per dataset (`per_dataset = true`). Incompatible with `use_3d = true`.
+  Every polygon and ring needs at least 3 finite vertices, and the region's bounding
+  box and the data must together meet the coordinate rule of
+  [`cluster_statistics`](@ref) (finite, at most 1e150 from the middle of their range
+  on each axis); otherwise `ArgumentError`.
 
 # Interpretation
 - `H ≈ 0.5`: data is consistent with uniform spatial randomness (Poisson)
@@ -136,16 +142,15 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
     # so both together must meet the coordinate rule (a region far larger than the
     # data would otherwise put query points out of range).
     if use_region
-        _check_coords(hcat(lo, hi, vec(minimum(X; dims = 2)), vec(maximum(X; dims = 2))))
+        all(k -> _coords_ok((lo[k], hi[k], minimum(view(X, k, :)), maximum(view(X, k, :)))), 1:d) ||
+            throw(ArgumentError(
+                "HopkinsConfig.region: the region's bounding box and the data must together be " *
+                "finite and at most 1e150 from the middle of their range on each axis."))
     end
     extent = hi .- lo
     # Degenerate envelope (zero-extent bbox, or zero-area polygon bbox): uniform
     # sampling is undefined. Return NaN — callers can interpret.
     any(==(0.0), extent) && return NaN
-    # Distances are raised to the power d after an exact power-of-two scaling to the
-    # envelope's size, so the powers cannot overflow anywhere in the coordinate rule
-    # (H, a ratio of sums of powers, is unchanged by the scaling to the bit).
-    e = exponent(max(maximum(extent), maximum(k -> maximum(view(X, k, :)) - minimum(view(X, k, :)), 1:d)))
 
     # Cap rejection attempts per reference point so a thin/near-empty polygon can't
     # hang; on exhaustion the group's H is NaN.
@@ -157,14 +162,14 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
     # Workspace for sampling n_samples indices without replacement via partial
     # Fisher-Yates. Allocated once per group.
     workspace = collect(1:n)
+    u = Vector{Float64}(undef, n_samples)    # reference-to-data distances
+    w = Vector{Float64}(undef, n_samples)    # data-to-data distances
 
     for r in 1:repeats
-        u_sum = 0.0
-        w_sum = 0.0
 
         # 1. Reference points: uniform in the envelope; NN to data. In region mode,
         # reject samples that fall outside the polygon.
-        for _ in 1:n_samples
+        for i in 1:n_samples
             ref = Vector{Float64}(undef, d)
             if use_region
                 placed = false
@@ -183,7 +188,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
                 end
             end
             _, dists = NearestNeighbors.knn(tree, ref, 1, true)
-            u_sum += ldexp(dists[1], -e)^d
+            u[i] = dists[1]
         end
 
         # 2. Sampled real points: drawn without replacement via partial
@@ -199,14 +204,36 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
             # k=2 because the nearest neighbor of a data point in its own tree
             # is itself (distance 0); we want the second-nearest.
             _, dists = NearestNeighbors.knn(tree, Vector(pt), 2, true)
-            w_sum += ldexp(dists[2], -e)^d
+            w[k] = dists[2]
         end
 
-        denom = u_sum + w_sum
-        Hs[r] = denom == 0.0 ? NaN : u_sum / denom
+        Hs[r] = _hopkins_ratio(u, w, d)
     end
 
     return sum(Hs) / repeats
+end
+
+# H = Σu^d / (Σu^d + Σw^d), NaN when every distance is zero. Each distance is first
+# scaled by the power of two that brings the largest one into [1, 2), so the d-th
+# powers cannot overflow anywhere in the coordinate rule (3D cubes overflowed from
+# about 1e102). The scaling is exact for every term above the subnormal range, so H
+# is the unscaled ratio for ordinary data; only terms below 2^-1022 of the largest
+# lose digits, which can matter only when H itself is below about 1e-300.
+function _hopkins_ratio(u::Vector{Float64}, w::Vector{Float64}, d::Int)
+    m = max(maximum(u), maximum(w))
+    (isfinite(m) && m > 0) || return NaN
+    k = exponent(m)
+    # x * 2^-k, correctly rounded; two exact steps when 2^-k itself would overflow.
+    scale(x) = k >= -1022 ? x * 2.0^-k : (x * 2.0^1022) * 2.0^(-k - 1022)
+    u_sum = 0.0
+    for x in u
+        u_sum += scale(x)^d
+    end
+    w_sum = 0.0
+    for x in w
+        w_sum += scale(x)^d
+    end
+    return u_sum / (u_sum + w_sum)
 end
 
 # Validate a Hopkins region polygon.

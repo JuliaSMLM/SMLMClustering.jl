@@ -154,6 +154,29 @@ struct _DummyClusterCfg <: AbstractClusterConfig end
                 for _ in 1:2500]
         xd = first.(disk); yd = last.(disk); xd[1] = 1e20
         @test classify_emitters(xd, yd, KdeValleyConfig(); fov_um = (0.0, 10.0, 0.0, 10.0)).class[1] == :outside
+        # Hopkins scales by the largest measured distance, so a region far from tight
+        # data, or a wide box whose distances are all small, keeps its value.
+        sqr(a, b) = [(a, a), (b, a), (b, b), (a, b)]
+        t = 2.0^-20
+        @test cluster_statistics(two((1e150, 0.0), (1e150, t)),
+            HopkinsConfig(n_samples = 1, seed = 1, region = sqr(0.0, t)))[2].statistic == 1.0
+        for (wd, gap) in ((1e-100, 1e100), (1e-200, 1e-40))
+            rngw = Random.Xoshiro(5)
+            dat = BasicSMLD([e2(gap + wd * rand(rngw), wd * rand(rngw), 1) for _ in 1:30],
+                            IdealCamera(1:128, 1:128, 0.1), 1, 1, Dict{String,Any}())
+            @test cluster_statistics(dat, HopkinsConfig(n_samples = 5, seed = 1,
+                                                        region = sqr(0.0, wd)))[2].statistic == 1.0
+        end
+        Lw = 2.0^365
+        wide = [e3(x, y, z) for x in (0.0, Lw, Lw * rand(Random.Xoshiro(1))) for (y, z) in ((0.0, 0.0), (1.0, 1.0))]
+        hw = cluster_statistics(BasicSMLD(wide, IdealCamera(1:128, 1:128, 0.1), 1, 1, Dict{String,Any}()),
+                                HopkinsConfig(use_3d = true, n_samples = 1, seed = 1))[2].statistic
+        @test 0 < hw < 1
+        @test all(k -> h3(2.0^k) == h3(1.0), (-500, -300, 300, 495))
+        # The KDE raster refuses a non-finite or huge field of view with a clear error.
+        @test_throws ArgumentError classify_emitters(x, y, KdeValleyConfig(); fov_um = (0.0, Inf, 0.0, 1.0))
+        xf = copy(x); xf[1] = 1e19        # the raster spans the data within the field of view
+        @test_throws ArgumentError classify_emitters(xf, y, KdeValleyConfig(); fov_um = (0.0, 1e20, 0.0, 1.0))
         # The private HDBSCAN core still takes a matrix view.
         Xv = [0.0 0.1 1.0 1.1; 0.0 0.1 1.0 1.1]
         @test length(SMLMClustering._hdbscan_core(view(Xv, :, :); min_points = 2, min_cluster_size = 2,

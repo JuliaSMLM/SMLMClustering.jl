@@ -45,7 +45,8 @@ end
 # invalid neighbor indices (the kNN graph of MRFDensityClusterConfig wrote through
 # them, crashing Julia), and when a squared distance overflows it leaves neighbor
 # slots unfilled. The matrix form (one row per axis) returns X; the second form takes
-# one iterable of Float64 values per axis and allocates nothing.
+# one iterable of Float64 values per axis. Neither copies the coordinates (only the
+# exact check at the bound itself allocates).
 _coords_ok(v) = isempty(v) || (all(isfinite, v) && _halfrange_ok(v))
 _coords_error() = ArgumentError(
     "coordinates must be finite and at most 1e150 from the middle of their range on " *
