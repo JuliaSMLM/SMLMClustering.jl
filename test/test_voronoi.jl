@@ -101,6 +101,9 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # An exactly collinear ring cannot bound a cell, whatever its rounded area.
         @test isempty(build_mask([[(y - 1, y) for y in (1.0, 1.01, 1.08)]]))
         @test length(build_mask([s])) == 1
+        # A ring whose first edge is subnormal is still a rectangle, in every rotation.
+        r = [(0.0, 0.0), (nextfloat(0.0), 0.0), (1.0, 0.0), (1.0, 0.25), (0.0, 0.25)]
+        @test all(SMLMClustering.region_area(build_mask([circshift(r, k)])) == 0.25 for k in 0:4)
     end
 
     @testset "cell areas against exact rational cells" begin
@@ -220,7 +223,13 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test areas(pz(-0.0)) == areas(pz(0.0))
         @test relerr(pz(0.0)) < 1e-12
         q = pz(0.0)
-        @test areas(q[[3, 1, 4, 2]]) ≈ areas(q)[[3, 1, 4, 2]] rtol = 1e-12   # cut order may differ
+        @test all(isapprox.(areas(q[[3, 1, 4, 2]]), areas(q)[[3, 1, 4, 2]]; rtol = 1e-12))  # cut order may differ
+        # On a grid (cocircular points) the triangulation, and so the Delaunay edges the
+        # Voronoi clustering links cells by, are the same for every order of the points.
+        grid = [(Float64(i), Float64(j)) for i in 0:3 for j in 0:3]
+        edges(p, perm) = Set(Set(perm[[e...]]) for e in SMLMClustering.DelaunayTriangulation.each_solid_edge(
+            last(SMLMClustering._voronoi_cell_areas(p[perm]))))
+        @test all(edges(grid, randperm(Xoshiro(r), 16)) == edges(grid, collect(1:16)) for r in 1:20)
         # Points on hull edges are dropped from the polygon that is cut; the cells stay.
         @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
               [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]

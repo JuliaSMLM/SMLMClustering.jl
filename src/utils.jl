@@ -155,7 +155,8 @@ _has_coincident(pts) =
 # callers.
 #
 # Coordinates must be finite and at most 1e150 from the group's center (squares stay
-# finite), and each nonzero coordinate at least 2^-200 of the span once scaled (the
+# finite), and each nonzero coordinate at least 2^-200 once scaled, which is 2^-201 to
+# 2^-200 of the span (the
 # triangulation's predicates multiply four of them); anything else raises
 # ArgumentError. Zeros are made +0.0, so the sign of a zero changes nothing.
 #
@@ -171,7 +172,7 @@ function _voronoi_cell_areas(pts::AbstractVector)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
     range_error() = ArgumentError(
         "Voronoi cells: coordinates must be finite, at most 1e150 from the group's " *
-        "center, and either zero or not smaller than 2^-200 of the group's span.")
+        "center, and either zero or not smaller than about 2^-200 of the group's span.")
     inrange(v) = isfinite(v) && abs(v) <= 1e150
     all(p -> inrange(p[1]) && inrange(p[2]), local_pts) || throw(range_error())
     xlo, xhi = extrema(first, local_pts); ylo, yhi = extrema(last, local_pts)
@@ -201,11 +202,13 @@ end
 # An insertion order for DelaunayTriangulation that starts from a wide triangle: a
 # base from two farthest-point passes (the point farthest from the lowest point,
 # then the point farthest from that one), and the point farthest from the base's
-# line (largest |orient2|); the rest follow in a pseudo-random order from `rng`.
-# Ties go to the smaller point (x, then y), so the three depend only on the set of
-# points, not on their order. DelaunayTriangulation builds its first triangle from
-# the first three points; from a nearly flat one, its rounded representative point
-# can fall outside (see _voronoi_cell_areas).
+# line (largest |orient2|); the rest follow, sorted by point and then shuffled by
+# `rng`. Ties go to the smaller point (x, then y), so the whole order depends only on
+# the set of points, not on the order they come in (on cocircular points, such as a
+# grid, the order picks which valid diagonal the triangulation uses).
+# DelaunayTriangulation builds its first triangle from the first three points; from
+# a nearly flat one, its rounded representative point can fall outside (see
+# _voronoi_cell_areas).
 function _wide_start_order(P::Vector{NTuple{2,Float64}}, rng)
     n = length(P)
     d2(a, b) = (a[1] - b[1])^2 + (a[2] - b[2])^2
@@ -214,7 +217,8 @@ function _wide_start_order(P::Vector{NTuple{2,Float64}}, rng)
     j = farthest(v -> d2(v, P[i0]))
     i = farthest(v -> d2(v, P[j]))
     k = farthest(v -> abs(AdaptivePredicates.orient2(P[i], P[j], v)))
-    return [i; j; k; [m for m in Random.randperm(rng, n) if m != i && m != j && m != k]]
+    rest = sort!([m for m in 1:n if m != i && m != j && m != k]; by = m -> P[m])
+    return [i; j; k; rest[Random.randperm(rng, length(rest))]]
 end
 
 # The corners of a convex hull given with its vertices in order (the hull list

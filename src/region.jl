@@ -39,12 +39,12 @@ end
 
 # True when every vertex of the ring lies on one line, decided exactly
 # (AdaptivePredicates.orient2), so a degenerate ring is recognized whatever its
-# rounded area comes out as.
+# rounded area comes out as. The line is taken through the first vertex and the
+# vertex farthest from it, so a very short first edge cannot underflow the test.
 function _collinear(ring::AbstractVector{NTuple{2,Float64}})
     a = ring[1]
-    k = findfirst(!=(a), ring)
-    k === nothing && return true
-    b = ring[k]
+    b = argmax(v -> (v[1] - a[1])^2 + (v[2] - a[2])^2, ring)
+    b == a && return true
     return all(v -> AdaptivePredicates.orient2(a, b, v) == 0, ring)
 end
 

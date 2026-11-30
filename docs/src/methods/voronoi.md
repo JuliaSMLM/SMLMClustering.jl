@@ -116,7 +116,7 @@ given `id` only identifies a unique cluster together with its `dataset`.
   lie on one line, or within about 1e-8 to 1e-7 of their span of one, has no cells
   that can be computed and raises an `ArgumentError`; so does a group with
   coordinates that are not finite, lie more than 1e150 from the group's center,
-  or are nonzero but smaller than 2^-200 of the group's span.
+  or are nonzero but smaller than about 2^-200 (1e-60) of the group's span.
 - **Exact duplicates are rejected.** A group containing exact-duplicate `(x, y)`
   coordinate pairs raises an `ArgumentError` (coincident generators have no cell
   between them; `0.0` and `-0.0` count as the same coordinate). Deduplicate input
