@@ -32,16 +32,9 @@ ordered largest-first, so `mask[1]` is the dominant cell.
 """
 const MultiCellMask = Vector{CellPolygon}
 
-# Shoelace area magnitude of a ring.
+# Shoelace area magnitude of a ring (relative to its first vertex; see _shoelace).
 function _ring_area(ring::AbstractVector{NTuple{2,Float64}})
-    n = length(ring)
-    n < 3 && return 0.0
-    s = 0.0
-    @inbounds for i in 1:n
-        j = i == n ? 1 : i + 1
-        s += ring[i][1] * ring[j][2] - ring[j][1] * ring[i][2]
-    end
-    return abs(s) / 2
+    return abs(_shoelace(ring))
 end
 
 # Split a closed vertex ring into SIMPLE sub-rings at any repeated vertex (a

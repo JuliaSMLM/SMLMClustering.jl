@@ -113,13 +113,9 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::VoronoiConfig)
                 "VoronoiConfig: group of $n points contains duplicate (x,y) " *
                 "coordinates; deduplicate input localizations before calling cluster()."))
 
-        tri = DelaunayTriangulation.triangulate(pts)
-        vor = DelaunayTriangulation.voronoi(tri; clip = true)
-
-        areas = Vector{Float64}(undef, n)
-        @inbounds for j in 1:n
-            areas[j] = DelaunayTriangulation.get_area(vor, j)
-        end
+        # Clipped cell areas from a local origin, with a missing cell computed
+        # directly (_voronoi_cell_areas); `tri` serves the adjacency below.
+        areas, tri = _voronoi_cell_areas(pts)
 
         # Dense ⇔ cell area < mean_area / density_factor.
         mean_area = sum(areas) / n

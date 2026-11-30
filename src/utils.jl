@@ -104,13 +104,93 @@ function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
             "Voronoi-density helper: group of $n points contains duplicate " *
             "(x,y) coordinates; deduplicate input localizations before " *
             "calling this backend."))
-    tri = DelaunayTriangulation.triangulate(pts)
-    vor = DelaunayTriangulation.voronoi(tri; clip = true)
-    areas = Vector{Float64}(undef, n)
-    @inbounds for j in 1:n
-        areas[j] = DelaunayTriangulation.get_area(vor, j)
+    return _voronoi_cell_areas(pts)
+end
+
+# Clipped Voronoi cell areas (μm²) of distinct 2D points, and the Delaunay
+# triangulation they come from (vertex j is pts[j]; only its indices are meant
+# for callers, since its coordinates are shifted).
+#
+# The points are shifted so their bounding box is centered on the origin: areas
+# do not change, and the Voronoi vertices are then computed from small
+# coordinates. From absolute coordinates far from zero they lost digits (cell
+# areas wrong by about 1% at 1 cm, and by up to 100% at 10 cm, for 10 nm cells).
+#
+# DelaunayTriangulation's clipped tessellation is wrong when the points are exactly
+# the four corners of an axis-aligned rectangle (DelaunayTriangulation 1.7.0, every
+# insertion order): one generator has no polygon, so `get_area` threw `KeyError`,
+# and two others get half their area. The clipped cells tile the convex hull, so
+# their areas must add up to its area; when a cell is missing or the sum is off,
+# every cell is computed directly (_clipped_cell_area).
+function _voronoi_cell_areas(pts::AbstractVector)
+    DT = DelaunayTriangulation
+    xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
+    cx = (minimum(xs) + maximum(xs)) / 2
+    cy = (minimum(ys) + maximum(ys)) / 2
+    local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
+    tri = DT.triangulate(local_pts)
+    vor = DT.voronoi(tri; clip = true)
+    polygons = DT.get_polygons(vor)
+    if all(j -> haskey(polygons, j), eachindex(pts))
+        areas = [DT.get_area(vor, j) for j in eachindex(pts)]
+        hull = DT.get_convex_hull_vertices(tri)
+        hull_area = abs(_shoelace([local_pts[v] for v in hull[1:(end - 1)]]))
+        isapprox(sum(areas), hull_area; rtol = 1e-6) && return (areas, tri)
     end
-    return (areas, tri)
+    return ([_clipped_cell_area(tri, j) for j in eachindex(pts)], tri)
+end
+
+# The Voronoi cell of vertex j clipped to the convex hull, computed directly: the
+# hull polygon cut by the bisector toward each Delaunay neighbor. The Delaunay
+# neighbors are exactly the generators whose bisectors bound the cell.
+function _clipped_cell_area(tri, j::Int)
+    DT = DelaunayTriangulation
+    pt(v) = (Float64(DT.getx(DT.get_point(tri, v))), Float64(DT.gety(DT.get_point(tri, v))))
+    hull = DT.get_convex_hull_vertices(tri)
+    poly = [pt(v) for v in hull[1:(end - 1)]]          # the hull list repeats its first vertex
+    p = pt(j)
+    for k in DT.get_neighbours(tri, j)
+        DT.is_ghost_vertex(k) && continue
+        poly = _clip_to_bisector(poly, p, pt(k))
+        isempty(poly) && return 0.0
+    end
+    return abs(_shoelace(poly))
+end
+
+# The part of a convex polygon closer to p than to q (Sutherland–Hodgman against
+# the perpendicular bisector of p and q).
+function _clip_to_bisector(poly::Vector{NTuple{2,Float64}}, p::NTuple{2,Float64},
+                           q::NTuple{2,Float64})
+    nx, ny = q[1] - p[1], q[2] - p[2]
+    mx, my = (p[1] + q[1]) / 2, (p[2] + q[2]) / 2
+    side(v) = (v[1] - mx) * nx + (v[2] - my) * ny       # ≤ 0: closer to p
+    out = NTuple{2,Float64}[]
+    n = length(poly)
+    for i in 1:n
+        a = poly[i]; b = poly[i == n ? 1 : i + 1]
+        fa, fb = side(a), side(b)
+        fa <= 0 && push!(out, a)
+        if (fa < 0 && fb > 0) || (fa > 0 && fb < 0)
+            t = fa / (fa - fb)
+            push!(out, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
+        end
+    end
+    return out
+end
+
+# Signed shoelace area of a ring, taken relative to its first vertex so that
+# coordinates far from zero do not cancel.
+function _shoelace(ring::AbstractVector{NTuple{2,Float64}})
+    n = length(ring)
+    n < 3 && return 0.0
+    x0, y0 = ring[1]
+    s = 0.0
+    @inbounds for i in 2:(n - 1)
+        xi, yi = ring[i][1] - x0, ring[i][2] - y0
+        xj, yj = ring[i + 1][1] - x0, ring[i + 1][2] - y0
+        s += xi * yj - xj * yi
+    end
+    return s / 2
 end
 
 # Even-odd (ray-casting) point-in-polygon test for a closed 2D polygon given as a
