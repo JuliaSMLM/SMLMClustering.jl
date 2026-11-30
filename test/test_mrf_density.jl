@@ -277,6 +277,10 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test abs(bnd(p...) - ref(p...)) <= 4eps(abs(ref(p...)))
         # Equal variances of 1e308: the weight shift L σ²/(2δ) must not overflow.
         @test bnd(0.0, 1e308, 0.75, 2.0, 1e308, 0.25) ≈ 5.493061443340548e307 rtol = 1e-12
+        @test bnd(0.0, 1e308, 0.5, 0.125, 1e308, 0.5) == 0.0625          # equal weights: the midpoint
+        # The extreme-ratio case above, mirrored: 1/σ1² − 1/σ2² must not overflow.
+        p = (0.0, 1e-12, 2e-156, 0.0, 1e300, 1.0)
+        @test bnd(p...) ≈ 1.177410022515475e-6 rtol = 1e-12
         # L near 0 must not depend on the global BigFloat precision.
         L = SMLMClustering._log_ratio_exact(1.0, 1.0 + 1e-9, 0.5, 0.5 + 1e-9)
         @test setprecision(() -> SMLMClustering._log_ratio_exact(1.0, 1.0 + 1e-9, 0.5, 0.5 + 1e-9), BigFloat, 2) == L
@@ -493,7 +497,8 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # holds a stretch where component k has the highest weighted density among the
         # components `against` (all of them unless told otherwise). Between consecutive
         # pairwise crossings, computed here in 512 bits, the order of the components is
-        # fixed, so one point per piece decides. Component k wins at a point when every
+        # fixed, so one point per piece decides; each pair's vertex is a cut too, so no
+        # piece is probed only at a touch. Component k wins at a point when every
         # other one is below it by more than 1e-60 (far above 512-bit rounding, so a touch
         # equal up to rounding does not count) or identical to it.
         function wins_in_own_regime(m, v, w, t; against = eachindex(m))
@@ -508,7 +513,8 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
                     C = μ1^2 / s1 - μ2^2 / s2 + log(s1 / s2) - 2 * log(a / b)
                     A == 0 && return B == 0 ? BigFloat[] : [-C / B]
                     D = B^2 - 4A * C
-                    D > 0 ? [(-B - sqrt(D)) / (2A), (-B + sqrt(D)) / (2A)] : BigFloat[]
+                    vertex = -B / (2A)                # where a touch would be
+                    D > 0 ? [(-B - sqrt(D)) / (2A), vertex, (-B + sqrt(D)) / (2A)] : [vertex]
                 end
                 cuts = sort!(reduce(vcat, [roots(i, j) for i in eachindex(m) for j in eachindex(m) if i < j];
                                     init = BigFloat[]))
@@ -547,7 +553,8 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # The exported calibration at five regimes on eight hand-placed pairs: component 2
         # leads by at most 4e-9 on a stretch 1.2e-5 wide; its regime is kept and the
         # second threshold is the fit's 512-bit boundary, -0.037681622778413096, to the
-        # accuracy the fit's own last digits allow (one ulp of a weight moves it 9e-14).
+        # accuracy the fit's own last digits allow (one ulp of one weight moves it up to
+        # 1.3e-13), and every regime stays non-empty.
         r = [0.5166801710922055, 0.3424192850358469, 0.7616833234036463, 0.5832507982506917,
              0.34568419999805183, 0.5665954355356448, 0.4390828660759951, 0.26959845068134936]
         smld = _make_2d_smld(vcat([[(0.0, 100.0i, 1), (r[i], 100.0i, 1)] for i in 1:8]...))
@@ -555,7 +562,11 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         t5c = calibrate_regime_thresholds(smld; n_regimes = 5, density_k = 1)
         @test t5c == thr(fit5)
         @test wins_in_own_regime(fit5.means, fit5.vars, fit5.weights, t5c)
-        @test abs(t5c[2] - -0.037681622778413096) < 1e-13
+        @test abs(t5c[2] - -0.037681622778413096) < 4e-13
+        @test all(isfinite, t5c) && all(>(0), diff(t5c))
+        # An exact touch whose only probe point without the vertex cut would be the touch.
+        @test thr((means = [0.0, 0.0], vars = [1.0, 9.0], weights = [0.25, 0.75])) == [-Inf]
+        @test wins_in_own_regime([0.0, 0.0], [1.0, 9.0], [0.25, 0.75], [-Inf])
         # Touching the top at a single point is not winning: the narrow component equals
         # the broad one only at 0 and is below it everywhere else, so it gets no regime.
         @test thr((means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1.0, 2.0])) == [-Inf]
@@ -676,8 +687,11 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
         @test fit.vars[1] == fit.vars[2] && fit.weights[1] == fit.weights[2]
         @test thr[1] == (fit.means[1] + fit.means[2]) / 2
-        # Voronoi cells as small as 1e-309 µm²: the log density is -log(area), not
-        # log(1/area), which overflowed to Inf and left the fit NaN.
+        # Voronoi cells as small as 1e-309 µm²: 1/area overflowed to Inf and left the fit
+        # NaN; below 1/floatmax the log density is -log(area). Every other area gives
+        # log(1/area) exactly as before.
+        @test all(a -> SMLMClustering._log_inv_area(a) == log(1.0 / a), [1e-300, 1e-6, 0.37, 1.0, 2.5, 1e6, 1e300])
+        @test SMLMClustering._log_inv_area(1e-309) ≈ -log(1e-309)
         smld = _make_2d_smld([(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1e-308, 1), (1.0, 1e-308, 1), (2.0, 1.0, 1)])
         lr = SMLMClustering._log_density_values(smld, :voronoi, 20)
         @test all(isfinite, lr)

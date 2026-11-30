@@ -313,7 +313,11 @@ end
 
 # The root of the equal-variance line 2g = (2δ/σ²)(x − μ1) + L − δ²/σ²:
 # (μ1 + μ2)/2 − L σ²/(2δ), exactly the midpoint when L = 0.
-_equal_variance_root(Q) = (Q.μ1 + Q.μ2) / 2 - Q.L / 2 * (Q.σ²1 / (Q.μ2 - Q.μ1))
+function _equal_variance_root(Q)
+    mid = (Q.μ1 + Q.μ2) / 2
+    Q.L == 0 && return mid
+    return mid - Q.L / 2 * (Q.σ²1 / (Q.μ2 - Q.μ1))
+end
 
 # L = log(σ1²/σ2²) − 2 log(w1/w2) = log(r), r = σ1² w2² / (σ2² w1²). Two separately
 # rounded logs carry an error of the size of the logs, larger than L when they
@@ -364,7 +368,9 @@ end
 function _centered_quadratic(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
     δ = μ2 - μ1
-    A = (σ²2 - σ²1) / σ²1 / σ²2
+    # 1/σ1² − 1/σ2²: from the difference when the variances are within a factor 2
+    # (exact then), else directly (no cancellation, and no overflow at extremes).
+    A = 0.5 < σ²1 / σ²2 < 2.0 ? (σ²2 - σ²1) / σ²1 / σ²2 : 1.0 / σ²1 - 1.0 / σ²2
     L = _log_ratio_exact(σ²1, σ²2, w1, w2)
     Δ = 4.0 * (δ^2 / σ²1 / σ²2 - A * L)
     B, C, c = σ²2 < σ²1 ? (2.0 * δ / σ²1, L + δ^2 / σ²1, μ2) :
@@ -448,6 +454,16 @@ function _envelope_walk(S::Vector{Int}, b)
     return kept, bnd
 end
 
+const _PairQuadratic = NamedTuple{(:A, :B, :C, :Δ, :c, :L, :μ1, :μ2, :σ²1), NTuple{9,Float64}}
+
+# Values per component pair (i, j), i < j, computed on first use.
+struct _PairCache{T,F}
+    f::F
+    d::Dict{Tuple{Int,Int},T}
+end
+_PairCache{T}(f::F) where {T,F} = _PairCache{T,F}(f, Dict{Tuple{Int,Int},T}())
+Base.getindex(c::_PairCache, p::Tuple{Int,Int}) = get!(() -> c.f(p), c.d, p)
+
 # ----------------------------------------------------------------------------
 # Hard-regime thresholds from a mean-sorted Gaussian fit; the rules are stated
 # once, in the calibrate_regime_thresholds docstring ("Boundary computation").
@@ -459,15 +475,16 @@ end
 #    removed and the walk reruns, until none is removed (at most K passes; a
 #    lone component always passes).
 # Removed components get empty regimes; at either end through −Inf or +Inf.
-# Each pair's quadratic, boundary and crossings are computed once.
+# Each pair's quadratic, boundary and crossings are computed once, when first
+# needed (the dominance test stops at the first dominating component).
 # ----------------------------------------------------------------------------
 function _regime_thresholds(fit)
     μ, σ², w = fit.means, fit.vars, fit.weights
     K = length(μ)
-    pairs = [(i, j) for i in 1:K for j in (i + 1):K]
-    Q = Dict((i, j) => _centered_quadratic(μ[i], σ²[i], w[i], μ[j], σ²[j], w[j]) for (i, j) in pairs)
-    X = Dict(p => _crossings(Q[p]) for p in pairs)
-    Bd = Dict(p => _boundary(Q[p]) for p in pairs)
+    Q = _PairCache{_PairQuadratic}(p -> _centered_quadratic(μ[p[1]], σ²[p[1]], w[p[1]],
+                                                            μ[p[2]], σ²[p[2]], w[p[2]]))
+    X = _PairCache{Vector{Float64}}(p -> _crossings(Q[p]))
+    Bd = _PairCache{Float64}(p -> _boundary(Q[p]))
     b(i, j) = Bd[(i, j)]
     # Dominance is antisymmetric and transitive, so some component survives; the
     # guard covers rounding at a near-tangent pair.
@@ -493,6 +510,11 @@ function _regime_thresholds(fit)
     end
 end
 
+# The log density log(1/a) of a Voronoi cell of area a > 0 (µm²). Below an area of
+# 1/floatmax the reciprocal overflows, so −log(a) is used there; for every other
+# area the value is the log of the rounded reciprocal, as before.
+_log_inv_area(a::Float64) = (r = 1.0 / a; isfinite(r) ? log(r) : -log(a))
+
 function _log_density_values(smld::SMLMData.BasicSMLD,
                              density_estimator::Symbol,
                              density_k::Int)
@@ -501,7 +523,7 @@ function _log_density_values(smld::SMLMData.BasicSMLD,
         areas, _ = _voronoi_areas(smld.emitters)
         @inbounds for a in areas
             (isfinite(a) && a > 0) || continue
-            push!(log_rho, -log(a))
+            push!(log_rho, _log_inv_area(a))
         end
     else  # :knn
         X = _coords_matrix(smld.emitters, false)
@@ -647,16 +669,16 @@ Precision: boundaries and comparisons are computed from differences of the
 fitted means and variances and from the exact ratio of the variances and
 weights, so nearly equal values keep their digits. Each threshold is the exact
 boundary of a fit within a few rounding errors of the given one. Away from a
-touch that is within a few rounding errors of the given fit's own boundary;
-near a touch the boundary moves fast with the fit, and the threshold is as far
-off as one rounding error in the fit moves it (for a component that leads by
-4e-9 on a stretch 1e-5 wide, one unit in the last place of a weight moves the
-boundary by 9e-14).
-An exact touch (possible only between two components with equal means, one
-narrower and lighter with the same weighted peak) is recognized exactly. Only a
-pair that comes within rounding error of touching, without touching, or a
-component that wins only on a stretch narrower than the spacing of
-floating-point values at the means, may be ranked either way.
+touch it is within a few rounding errors of the log densities (an absolute
+error of about 1e-16 times their size) of the given fit's own boundary. Near a
+touch the boundary moves fast with the fit, and the threshold is as far off as
+a few rounding errors in the fit move it (for a component that leads by 4e-9 on
+a stretch 1e-5 wide, one unit in the last place of one weight moves the boundary
+by up to 1.3e-13). An exact touch (possible only between two components with
+equal means, one narrower and lighter with the same weighted peak) is recognized
+exactly. A component whose lead over another is no more than a few rounding
+errors of the log densities, or that wins only on a stretch narrower than the
+spacing of floating-point values at the means, may be ranked either way.
 
 So every non-empty regime contains a stretch where its component has the
 highest weighted density among the components not removed. A removed or dropped
@@ -1031,7 +1053,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
             @inbounds for j in 1:n
                 a = areas[j]
                 if isfinite(a) && a > 0
-                    log_rho[j] = -log(a)
+                    log_rho[j] = _log_inv_area(a)
                     valid_mask[j] = true
                 else
                     log_rho[j] = NaN
