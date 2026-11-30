@@ -32,8 +32,8 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
     end
 
     @testset "duplicate coordinates raise ArgumentError" begin
-        # Exact-coincident (x,y) generators cause DelaunayTriangulation.get_area
-        # to raise KeyError; we want a clean ArgumentError before triangulation.
+        # Exactly coincident (x,y) generators have no cell between them; we want a
+        # clean ArgumentError before triangulation.
         pts = [(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1), (1.0, 1.0, 1),
                (0.0, 0.0, 1)]  # duplicate of first point
         smld = _make_2d_smld(pts; n_datasets = 1)
@@ -87,6 +87,81 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test SMLMClustering.EdgeClassify._polygon_area(s) == 5e-18
         @test SMLMClustering.EdgeClassify._circumradius(s...) ≈ 1.0 rtol = 1e-12
         @test isfinite(SMLMClustering._exact_shift([1e308, nextfloat(1e308)]))
+        # An exactly collinear ring cannot bound a cell, whatever its rounded area.
+        @test isempty(build_mask([[(y - 1, y) for y in (1.0, 1.01, 1.08)]]))
+        @test length(build_mask([s])) == 1
+    end
+
+    @testset "cell areas against exact rational cells" begin
+        # Exact reference: the convex hull cut by the bisector toward every other
+        # generator, in rational arithmetic (Float64 inputs are exact rationals).
+        function exact_cells(pts)
+            P = [(Rational{BigInt}(x), Rational{BigInt}(y)) for (x, y) in pts]
+            cross(o, a, b) = (a[1] - o[1]) * (b[2] - o[2]) - (a[2] - o[2]) * (b[1] - o[1])
+            chain(S) = foldl(S; init = eltype(P)[]) do h, p
+                while length(h) >= 2 && cross(h[end - 1], h[end], p) <= 0
+                    pop!(h)
+                end
+                push!(h, p)
+            end
+            S = sort(P)
+            lo = chain(S); hi = chain(reverse(S))
+            hull = vcat(lo[1:(end - 1)], hi[1:(end - 1)])
+            map(eachindex(P)) do j
+                poly = hull; p = P[j]
+                for (k, q) in pairs(P)
+                    k == j && continue
+                    n = (q[1] - p[1], q[2] - p[2]); half = (n[1]^2 + n[2]^2) / 2
+                    side(v) = (v[1] - p[1]) * n[1] + (v[2] - p[2]) * n[2] - half
+                    out = eltype(P)[]
+                    for (i, a) in pairs(poly)
+                        b = poly[mod1(i + 1, length(poly))]; fa, fb = side(a), side(b)
+                        fa <= 0 && push!(out, a)
+                        if fa * fb < 0
+                            t = fa / (fa - fb)
+                            push!(out, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
+                        end
+                    end
+                    poly = out
+                end
+                Float64(abs(sum(poly[i][1] * poly[mod1(i + 1, end)][2] -
+                                poly[mod1(i + 1, end)][1] * poly[i][2] for i in eachindex(poly))) / 2)
+            end
+        end
+        areas(pts) = first(SMLMClustering._voronoi_cell_areas(pts))
+        relerr(pts) = maximum(abs.(areas(pts) ./ exact_cells(pts) .- 1))
+        # Points on a ring: DelaunayTriangulation's clipping threw KeyError for
+        # regular polygons, among them a decagon centered at (100, 100).
+        Random.seed!(3)
+        @test relerr([(100 + cospi(2j / 10), 100 + sinpi(2j / 10)) for j in 0:9]) < 1e-12
+        rng = Xoshiro(5)
+        for _ in 1:40
+            n = rand(rng, 4:12); θ = 2π * rand(rng); r = 10.0^rand(rng, -2:1)
+            o = rand(rng, (0.0, 1.0, 5.0, 100.0))
+            ring = [(o + r * cos(θ + 2π * j / n), o + r * sin(θ + 2π * j / n)) for j in 1:n]
+            Random.seed!(rand(rng, 1:10^6))
+            @test maximum(abs.(areas(ring) ./ (r^2 * sin(2π / n) / 2) .- 1)) < 1e-9
+        end
+        # Small cells at a hull corner, 3.9 nm apart in a 10 µm field: the library gave
+        # one of them no area, and with one more point 35% of it.
+        d = 1 / 256
+        Random.seed!(17)
+        @test relerr([(10.0, 10.0), (0.0, 10.0), (10.0, 0.0), (10 + d, 3d), (10 + d, 2d)]) < 1e-12
+        Random.seed!(17)
+        @test relerr([(10.0, 10.0), (0.0, 10.0), (10.0, 0.0), (10 + 3d, 0.0), (10 + d, 3d), (10 + d, 2d)]) < 1e-12
+        # A 1e-6 µm² cell in a 10 cm field: summing its area from absolute coordinates
+        # made it 43% too large.
+        L = 100000.0; c = L / 2
+        @test relerr([(0.0, 0.0), (L, 0.0), (0.0, L), (L, L), (c, c),
+                      (c + 0.001, c), (c - 0.001, c), (c, c + 0.001), (c, c - 0.001)]) < 1e-6
+        # Random sets: uniform, and a 10 nm cluster far out in a field that contains zero.
+        for _ in 1:30
+            u = [(rand(rng), rand(rng)) for _ in 1:rand(rng, 3:25)]
+            @test relerr(u) < 1e-11
+            f = vcat([(1e4 * rand(rng), 1e4 * rand(rng)) for _ in 1:10],
+                     [(9000 + 0.01 * randn(rng), 9000 + 0.01 * randn(rng)) for _ in 1:8])
+            @test relerr(f) < 1e-6
+        end
     end
 
 end

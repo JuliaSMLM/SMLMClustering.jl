@@ -32,9 +32,20 @@ ordered largest-first, so `mask[1]` is the dominant cell.
 """
 const MultiCellMask = Vector{CellPolygon}
 
-# Shoelace area magnitude of a ring (relative to its first vertex; see _shoelace).
+# Shoelace area magnitude of a ring (see _shoelace).
 function _ring_area(ring::AbstractVector{NTuple{2,Float64}})
     return abs(_shoelace(ring))
+end
+
+# True when every vertex of the ring lies on one line, decided exactly
+# (AdaptivePredicates.orient2), so a degenerate ring is recognized whatever its
+# rounded area comes out as.
+function _collinear(ring::AbstractVector{NTuple{2,Float64}})
+    a = ring[1]
+    k = findfirst(!=(a), ring)
+    k === nothing && return true
+    b = ring[k]
+    return all(v -> AdaptivePredicates.orient2(a, b, v) == 0, ring)
 end
 
 # Split a closed vertex ring into SIMPLE sub-rings at any repeated vertex (a
@@ -104,12 +115,12 @@ function build_mask(loops::AbstractVector; keep_internal::Bool = false,
     for L in loops
         for s in _split_simple(L)
             # Public-API guards (the internal pipeline never emits these): reject
-            # non-finite coordinates, and drop degenerate rings (< 3 vertices or zero
-            # signed area) that cannot bound a cell.
+            # non-finite coordinates, and drop degenerate rings (< 3 vertices, all on
+            # one line, or zero signed area) that cannot bound a cell.
             length(s) >= 3 || continue
             all(p -> isfinite(p[1]) && isfinite(p[2]), s) ||
                 throw(ArgumentError("build_mask: ring has non-finite coordinates"))
-            abs(_ring_area(s)) > 0 || continue
+            (abs(_ring_area(s)) > 0 && !_collinear(s)) || continue
             push!(simple, s)
         end
     end

@@ -18,8 +18,8 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
     end
 
     @testset "duplicate (x,y) coordinates raise ArgumentError" begin
-        # Exact-coincident generators cause DelaunayTriangulation.get_area
-        # to raise KeyError; we want a clean ArgumentError before triangulation.
+        # Exactly coincident generators have no cell between them; we want a
+        # clean ArgumentError before triangulation.
         pts = [(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1), (1.0, 1.0, 1),
                (0.0, 0.0, 1)]  # duplicate of first point
         smld = _make_2d_smld(pts; n_datasets = 1)

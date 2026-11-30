@@ -107,14 +107,14 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::VoronoiConfig)
         sub = view(smld.emitters, idxs)
         pts = [(sub[j].x, sub[j].y) for j in 1:n]  # μm
 
-        # Exact-coincident generators cause get_area to raise KeyError.
+        # Exactly coincident generators have no Voronoi cell between them.
         length(unique(pts)) == n ||
             throw(ArgumentError(
                 "VoronoiConfig: group of $n points contains duplicate (x,y) " *
                 "coordinates; deduplicate input localizations before calling cluster()."))
 
-        # Clipped cell areas from a local origin, with a missing cell computed
-        # directly (_voronoi_cell_areas); `tri` serves the adjacency below.
+        # Cell areas clipped to the convex hull, each computed directly
+        # (_voronoi_cell_areas); `tri` serves the adjacency below.
         areas, tri = _voronoi_cell_areas(pts)
 
         # Dense ⇔ cell area < mean_area / density_factor.

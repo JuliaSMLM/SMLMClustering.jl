@@ -85,14 +85,13 @@ end
 # Behavior:
 # - n < 3: returns `(fill(NaN, n), nothing)` — no tessellation possible.
 # - duplicate (x,y): raises `ArgumentError` before triangulation (mirrors
-#   `VoronoiConfig`'s guard — duplicate generators cause `get_area` to throw
-#   `KeyError`).
+#   `VoronoiConfig`'s guard: coincident generators have no cell between them).
 # - 3D not supported here; this helper is 2D-only (DelaunayTriangulation.jl
 #   limitation, V7). Callers must validate `use_3d == false` upstream.
 #
-# Cells are clipped to the convex hull (`voronoi(tri; clip=true)`) so every
-# generator has a finite area; hull cells are smaller than their infinite-plane
-# area (V8 boundary-handling caveat).
+# Cells are clipped to the convex hull (_voronoi_cell_areas) so every generator
+# has a finite area; hull cells are smaller than their infinite-plane area (V8
+# boundary-handling caveat).
 function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
     n = length(emitters)
     if n < 3
@@ -111,38 +110,37 @@ end
 # triangulation they come from (vertex j is pts[j]; only its indices are meant
 # for callers, since its coordinates are shifted).
 #
-# Points whose bounding box lies far from zero, relative to its size, are shifted
-# to center it on the origin (_exact_shift): areas do not change, and the Voronoi
-# vertices are then computed from small coordinates. From absolute coordinates
-# far from zero they lost digits (cell areas wrong by about 1% at 1 cm, and by up
-# to 100% at 10 cm, for 10 nm cells). A box near zero is left as it is.
+# Each cell is computed directly (_clipped_cell_area!): the convex hull cut by the
+# perpendicular bisector toward each Delaunay neighbor. The Delaunay neighbors are
+# exactly the generators whose bisectors bound the cell, and DelaunayTriangulation
+# finds them with exact predicates. Its own clipped tessellation (`voronoi(tri;
+# clip = true)`) is not used, because it is not reliable (DelaunayTriangulation
+# 1.7.0): for the four corners of an axis-aligned rectangle it leaves one cell out
+# (so `get_area` threw `KeyError`) and halves two others; for points on a circle it
+# can throw; small cells at a hull corner can get too little area or none; and each
+# area was summed from absolute coordinates, so a small cell far from zero lost
+# digits (a 1e-6 µm² cell 50 mm from zero came out 43% too large).
 #
-# DelaunayTriangulation's clipped tessellation is wrong when the points are exactly
-# the four corners of an axis-aligned rectangle (DelaunayTriangulation 1.7.0, every
-# insertion order): one generator has no polygon, so `get_area` threw `KeyError`,
-# and two others get half their area. The clipped cells tile the convex hull, so
-# their areas must add up to its area; when a cell is missing or the sum is off,
-# every cell is computed directly (_clipped_cell_area).
+# Coordinates are promoted to Float64. Points whose bounding box lies far from zero,
+# relative to its size, are shifted to center it on the origin (_exact_shift), which
+# loses nothing, and each cell's area is summed around the cell's own center when
+# that shift is exact (_shoelace), so a small cell far from zero keeps its digits.
+# (In 0.4.3, 10 nm cells were wrong by about 1% at 1 cm from zero, and by up to
+# 100% at 10 cm.)
 #
-# Limit: two generators within a few floating-point spacings of each other (about
-# 1e-16 of their coordinates; real localizations never are) are as ill-conditioned
-# as a duplicate pair, which is rejected: the bisector between them is set by
-# rounding, and so are their two cells' areas, by either computation.
+# Limit: a cell only a few floating-point spacings wide (two generators within about
+# 1e-15 of their coordinates; real localizations never are) has its area set by
+# rounding. Exactly coincident generators are rejected by the callers.
 function _voronoi_cell_areas(pts::AbstractVector)
     DT = DelaunayTriangulation
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
     tri = DT.triangulate(local_pts)
-    vor = DT.voronoi(tri; clip = true)
-    polygons = DT.get_polygons(vor)
-    if all(j -> haskey(polygons, j), eachindex(pts))
-        areas = [DT.get_area(vor, j) for j in eachindex(pts)]
-        hull = DT.get_convex_hull_vertices(tri)
-        hull_area = abs(_shoelace([local_pts[v] for v in hull[1:(end - 1)]]))
-        isapprox(sum(areas), hull_area; rtol = 1e-6) && return (areas, tri)
-    end
-    return ([_clipped_cell_area(tri, j) for j in eachindex(pts)], tri)
+    hull = [local_pts[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]]  # first vertex repeats
+    a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
+    areas = [_clipped_cell_area!(a, b, hull, local_pts, tri, j) for j in eachindex(local_pts)]
+    return (areas, tri)
 end
 
 # The center of the coordinates' range when the range lies far from zero (its
@@ -155,32 +153,33 @@ function _exact_shift(v)
     return hi / 2 - lo / 2 < abs(c) / 3 ? c : 0.0
 end
 
-# The Voronoi cell of vertex j clipped to the convex hull, computed directly: the
-# hull polygon cut by the bisector toward each Delaunay neighbor. The Delaunay
-# neighbors are exactly the generators whose bisectors bound the cell.
-function _clipped_cell_area(tri, j::Int)
+# Area of the Voronoi cell of pts[j] clipped to the convex hull: the hull polygon
+# cut by the bisector toward each Delaunay neighbor of j in `tri`, alternating
+# between the two buffers `a` and `b`.
+function _clipped_cell_area!(a::Vector{NTuple{2,Float64}}, b::Vector{NTuple{2,Float64}},
+                             hull::Vector{NTuple{2,Float64}},
+                             pts::Vector{NTuple{2,Float64}}, tri, j::Int)
     DT = DelaunayTriangulation
-    pt(v) = (Float64(DT.getx(DT.get_point(tri, v))), Float64(DT.gety(DT.get_point(tri, v))))
-    hull = DT.get_convex_hull_vertices(tri)
-    poly = [pt(v) for v in hull[1:(end - 1)]]          # the hull list repeats its first vertex
-    p = pt(j)
+    p = pts[j]
+    copyto!(resize!(a, length(hull)), hull)
     for k in DT.get_neighbours(tri, j)
         DT.is_ghost_vertex(k) && continue
-        poly = _clip_to_bisector(poly, p, pt(k))
-        isempty(poly) && return 0.0
+        _clip_to_bisector!(b, a, p, pts[k])
+        a, b = b, a
+        isempty(a) && return 0.0
     end
-    return abs(_shoelace(poly))
+    return abs(_shoelace(a))
 end
 
-# The part of a convex polygon closer to p than to q (Sutherland–Hodgman against
-# the perpendicular bisector of p and q). The side test is (v − p)·n − |n|²/2 with
-# n = q − p, which needs no rounded midpoint.
-function _clip_to_bisector(poly::Vector{NTuple{2,Float64}}, p::NTuple{2,Float64},
-                           q::NTuple{2,Float64})
+# Write into `out` the part of the convex polygon `poly` closer to p than to q
+# (Sutherland–Hodgman against the perpendicular bisector of p and q). The side test
+# is (v − p)·n − |n|²/2 with n = q − p, which needs no rounded midpoint.
+function _clip_to_bisector!(out::Vector{NTuple{2,Float64}}, poly::Vector{NTuple{2,Float64}},
+                            p::NTuple{2,Float64}, q::NTuple{2,Float64})
     nx, ny = q[1] - p[1], q[2] - p[2]
     half = (nx * nx + ny * ny) / 2
     side(v) = ((v[1] - p[1]) * nx + (v[2] - p[2]) * ny) - half   # ≤ 0: closer to p
-    out = NTuple{2,Float64}[]
+    empty!(out)
     n = length(poly)
     for i in 1:n
         a = poly[i]; b = poly[i == n ? 1 : i + 1]
