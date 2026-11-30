@@ -46,6 +46,15 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         smld2 = _make_2d_smld(pts2; n_datasets = 1)
         cfg2 = VoronoiConfig(density_factor = 2.0, min_points = 1, per_dataset = true)
         @test_throws ArgumentError cluster(smld2, cfg2)
+
+        # 0.0 and -0.0 are the same coordinate (`unique` alone keeps both).
+        sz = _make_2d_smld([(0.0, 0.0, 1), (-0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1)])
+        @test_throws ArgumentError cluster(sz, cfg)
+        @test_throws ArgumentError SMLMClustering._voronoi_areas(sz.emitters)
+        # A group exactly on one line has no cells with area.
+        line = _make_2d_smld([(y - 1, y, 1) for y in (1.0, 1.01, 1.08)])
+        @test_throws ArgumentError cluster(line, cfg)
+        @test_throws ArgumentError SMLMClustering._voronoi_areas(line.emitters)
     end
 
     @testset "cell areas: square lattices, rectangle corners, offsets" begin
@@ -154,6 +163,12 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         L = 100000.0; c = L / 2
         @test relerr([(0.0, 0.0), (L, 0.0), (0.0, L), (L, L), (c, c),
                       (c + 0.001, c), (c - 0.001, c), (c, c + 0.001), (c, c - 0.001)]) < 1e-6
+        # A 1e-15 µm² cell at one end of a hull 10 cm long: a cut point placed from
+        # the far end of the edge made it 191% too large.
+        for L in (1e4, 1e5)
+            Random.seed!(17)
+            @test relerr([(0.0, 0.0), (0.001, 0.001), (L, L), (L, L + 0.001)]) < 1e-6
+        end
         # Random sets: uniform, and a 10 nm cluster far out in a field that contains zero.
         for _ in 1:30
             u = [(rand(rng), rand(rng)) for _ in 1:rand(rng, 3:25)]

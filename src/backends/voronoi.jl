@@ -108,7 +108,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::VoronoiConfig)
         pts = [(sub[j].x, sub[j].y) for j in 1:n]  # μm
 
         # Exactly coincident generators have no Voronoi cell between them.
-        length(unique(pts)) == n ||
+        _has_coincident(pts) &&
             throw(ArgumentError(
                 "VoronoiConfig: group of $n points contains duplicate (x,y) " *
                 "coordinates; deduplicate input localizations before calling cluster()."))

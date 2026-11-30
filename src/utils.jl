@@ -98,13 +98,18 @@ function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
         return (fill(NaN, n), nothing)
     end
     pts = [(emitters[j].x, emitters[j].y) for j in 1:n]  # μm
-    length(unique(pts)) == n ||
+    _has_coincident(pts) &&
         throw(ArgumentError(
             "Voronoi-density helper: group of $n points contains duplicate " *
             "(x,y) coordinates; deduplicate input localizations before " *
             "calling this backend."))
     return _voronoi_cell_areas(pts)
 end
+
+# True when two of the points coincide. Coordinates compare with ==, so 0.0 and
+# -0.0 are the same coordinate (`unique` alone, which uses isequal, keeps both).
+_has_coincident(pts) =
+    length(unique(p -> (p[1] + zero(p[1]), p[2] + zero(p[2])), pts)) < length(pts)
 
 # Clipped Voronoi cell areas (μm²) of distinct 2D points, and the Delaunay
 # triangulation they come from (vertex j is pts[j]; only its indices are meant
@@ -128,14 +133,22 @@ end
 # (In 0.4.3, 10 nm cells were wrong by about 1% at 1 cm from zero, and by up to
 # 100% at 10 cm.)
 #
-# Limit: a cell only a few floating-point spacings wide (two generators within about
-# 1e-15 of their coordinates; real localizations never are) has its area set by
-# rounding. Exactly coincident generators are rejected by the callers.
+# Points that all lie exactly on one line (decided exactly, _collinear) have no
+# cells with area, and raise ArgumentError; exactly coincident points are rejected
+# by the callers.
+#
+# Limit: a cell w wide at distance |x| from the local origin carries a relative area
+# error of about 1e-16·|x|/w from the rounded cut points, so only cells far thinner
+# than any real spacing of localizations come out wrong (1e-9 for a 1 nm cell 10 mm
+# out). The cost is O(n·h) for h hull vertices: every cell starts from the hull.
 function _voronoi_cell_areas(pts::AbstractVector)
     DT = DelaunayTriangulation
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
+    _collinear(local_pts) && throw(ArgumentError(
+        "Voronoi cells: all $(length(pts)) points of a group lie on one line, so " *
+        "their cells have no area."))
     tri = DT.triangulate(local_pts)
     hull = [local_pts[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]]  # first vertex repeats
     a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
@@ -154,41 +167,48 @@ function _exact_shift(v)
 end
 
 # Area of the Voronoi cell of pts[j] clipped to the convex hull: the hull polygon
-# cut by the bisector toward each Delaunay neighbor of j in `tri`, alternating
-# between the two buffers `a` and `b`.
+# cut by the bisector toward each Delaunay neighbor of j in `tri`. The hull is only
+# read; the cuts alternate between the two buffers `a` and `b`.
 function _clipped_cell_area!(a::Vector{NTuple{2,Float64}}, b::Vector{NTuple{2,Float64}},
                              hull::Vector{NTuple{2,Float64}},
                              pts::Vector{NTuple{2,Float64}}, tri, j::Int)
     DT = DelaunayTriangulation
     p = pts[j]
-    copyto!(resize!(a, length(hull)), hull)
+    poly = hull
     for k in DT.get_neighbours(tri, j)
         DT.is_ghost_vertex(k) && continue
-        _clip_to_bisector!(b, a, p, pts[k])
-        a, b = b, a
-        isempty(a) && return 0.0
+        out = poly === a ? b : a
+        _clip_to_bisector!(out, poly, p, pts[k])
+        poly = out
+        isempty(poly) && return 0.0
     end
-    return abs(_shoelace(a))
+    return abs(_shoelace(poly))
 end
 
 # Write into `out` the part of the convex polygon `poly` closer to p than to q
 # (Sutherland–Hodgman against the perpendicular bisector of p and q). The side test
-# is (v − p)·n − |n|²/2 with n = q − p, which needs no rounded midpoint.
+# is (v − p)·n − |n|²/2 with n = q − p, which needs no rounded midpoint. A cut point
+# is placed from the edge's endpoint nearer the bisector, so its rounding is set by
+# that short step and not by the edge's length.
 function _clip_to_bisector!(out::Vector{NTuple{2,Float64}}, poly::Vector{NTuple{2,Float64}},
                             p::NTuple{2,Float64}, q::NTuple{2,Float64})
     nx, ny = q[1] - p[1], q[2] - p[2]
     half = (nx * nx + ny * ny) / 2
     side(v) = ((v[1] - p[1]) * nx + (v[2] - p[2]) * ny) - half   # ≤ 0: closer to p
+    step(u, v, t) = (u[1] + t * (v[1] - u[1]), u[2] + t * (v[2] - u[2]))
     empty!(out)
     n = length(poly)
+    n == 0 && return out
+    f1 = side(poly[1])
+    a, fa = poly[1], f1
     for i in 1:n
-        a = poly[i]; b = poly[i == n ? 1 : i + 1]
-        fa, fb = side(a), side(b)
+        b = poly[i == n ? 1 : i + 1]
+        fb = i == n ? f1 : side(b)
         fa <= 0 && push!(out, a)
         if (fa < 0 && fb > 0) || (fa > 0 && fb < 0)
-            t = fa / (fa - fb)
-            push!(out, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
+            push!(out, abs(fa) <= abs(fb) ? step(a, b, fa / (fa - fb)) : step(b, a, fb / (fb - fa)))
         end
+        a, fa = b, fb
     end
     return out
 end

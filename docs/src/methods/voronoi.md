@@ -112,10 +112,12 @@ given `id` only identifies a unique cluster together with its `dataset`.
   `use_3d = true`.
 - **Tiny groups become noise.** A tessellation needs at least 3 non-collinear
   points, so any group with fewer than 3 localizations is tagged all-noise
-  (`id = 0`) and contributes no cluster.
+  (`id = 0`) and contributes no cluster. A larger group whose localizations all
+  lie exactly on one line has no cells with area and raises an `ArgumentError`.
 - **Exact duplicates are rejected.** A group containing exact-duplicate `(x, y)`
-  coordinate pairs raises an `ArgumentError` (coincident generators break
-  cell-area lookup). Deduplicate input localizations before calling `cluster`.
+  coordinate pairs raises an `ArgumentError` (coincident generators have no cell
+  between them; `0.0` and `-0.0` count as the same coordinate). Deduplicate input
+  localizations before calling `cluster`.
 - **Convex-hull clipping bias.** Cells are clipped to the convex hull of the
   generator set, so generators on the hull get cells smaller than their true
   infinite-plane area. This can bias the mean-area estimate on very small groups;
