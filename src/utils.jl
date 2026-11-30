@@ -111,10 +111,11 @@ end
 # triangulation they come from (vertex j is pts[j]; only its indices are meant
 # for callers, since its coordinates are shifted).
 #
-# The points are shifted so their bounding box is centered on the origin: areas
-# do not change, and the Voronoi vertices are then computed from small
-# coordinates. From absolute coordinates far from zero they lost digits (cell
-# areas wrong by about 1% at 1 cm, and by up to 100% at 10 cm, for 10 nm cells).
+# Points whose bounding box lies far from zero, relative to its size, are shifted
+# to center it on the origin (_exact_shift): areas do not change, and the Voronoi
+# vertices are then computed from small coordinates. From absolute coordinates
+# far from zero they lost digits (cell areas wrong by about 1% at 1 cm, and by up
+# to 100% at 10 cm, for 10 nm cells). A box near zero is left as it is.
 #
 # DelaunayTriangulation's clipped tessellation is wrong when the points are exactly
 # the four corners of an axis-aligned rectangle (DelaunayTriangulation 1.7.0, every
@@ -125,8 +126,7 @@ end
 function _voronoi_cell_areas(pts::AbstractVector)
     DT = DelaunayTriangulation
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
-    cx = (minimum(xs) + maximum(xs)) / 2
-    cy = (minimum(ys) + maximum(ys)) / 2
+    cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
     tri = DT.triangulate(local_pts)
     vor = DT.voronoi(tri; clip = true)
@@ -138,6 +138,16 @@ function _voronoi_cell_areas(pts::AbstractVector)
         isapprox(sum(areas), hull_area; rtol = 1e-6) && return (areas, tri)
     end
     return ([_clipped_cell_area(tri, j) for j in eachindex(pts)], tri)
+end
+
+# The center of the coordinates' range when the range lies far from zero (its
+# half-width below a third of the center's magnitude), else 0. Then every x is
+# within a factor 2 of the center, so x − center is exact (Sterbenz's lemma): the
+# shift loses nothing and keeps distinct points distinct.
+function _exact_shift(v::AbstractVector{Float64})
+    lo, hi = extrema(v)
+    c = (lo + hi) / 2
+    return (hi - lo) / 2 < abs(c) / 3 ? c : 0.0
 end
 
 # The Voronoi cell of vertex j clipped to the convex hull, computed directly: the
