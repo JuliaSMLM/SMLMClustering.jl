@@ -80,6 +80,13 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test SMLMClustering._ring_area(t) == 0.5
         @test SMLMClustering.EdgeClassify._polygon_area(t) == 0.5
         @test SMLMClustering.EdgeClassify._circumradius(t...) ≈ sqrt(0.5) rtol = 1e-12
+        # Near zero nothing is shifted: a sliver with a vertex at 1e-17 keeps its area
+        # and radius (a shift to its first vertex would merge two vertices).
+        s = [(1.0, 1.0), (0.0, 0.0), (1e-17, 0.0)]
+        @test SMLMClustering._ring_area(s) == 5e-18
+        @test SMLMClustering.EdgeClassify._polygon_area(s) == 5e-18
+        @test SMLMClustering.EdgeClassify._circumradius(s...) ≈ 1.0 rtol = 1e-12
+        @test isfinite(SMLMClustering._exact_shift([1e308, nextfloat(1e308)]))
     end
 
 end

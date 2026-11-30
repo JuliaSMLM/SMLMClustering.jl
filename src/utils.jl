@@ -123,6 +123,11 @@ end
 # and two others get half their area. The clipped cells tile the convex hull, so
 # their areas must add up to its area; when a cell is missing or the sum is off,
 # every cell is computed directly (_clipped_cell_area).
+#
+# Limit: two generators within a few floating-point spacings of each other (about
+# 1e-16 of their coordinates; real localizations never are) are as ill-conditioned
+# as a duplicate pair, which is rejected: the bisector between them is set by
+# rounding, and so are their two cells' areas, by either computation.
 function _voronoi_cell_areas(pts::AbstractVector)
     DT = DelaunayTriangulation
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
@@ -144,10 +149,10 @@ end
 # half-width below a third of the center's magnitude), else 0. Then every x is
 # within a factor 2 of the center, so x − center is exact (Sterbenz's lemma): the
 # shift loses nothing and keeps distinct points distinct.
-function _exact_shift(v::AbstractVector{Float64})
+function _exact_shift(v)
     lo, hi = extrema(v)
-    c = (lo + hi) / 2
-    return (hi - lo) / 2 < abs(c) / 3 ? c : 0.0
+    c = lo / 2 + hi / 2                    # halves first: no overflow near floatmax
+    return hi / 2 - lo / 2 < abs(c) / 3 ? c : 0.0
 end
 
 # The Voronoi cell of vertex j clipped to the convex hull, computed directly: the
@@ -168,12 +173,13 @@ function _clipped_cell_area(tri, j::Int)
 end
 
 # The part of a convex polygon closer to p than to q (Sutherland–Hodgman against
-# the perpendicular bisector of p and q).
+# the perpendicular bisector of p and q). The side test is (v − p)·n − |n|²/2 with
+# n = q − p, which needs no rounded midpoint.
 function _clip_to_bisector(poly::Vector{NTuple{2,Float64}}, p::NTuple{2,Float64},
                            q::NTuple{2,Float64})
     nx, ny = q[1] - p[1], q[2] - p[2]
-    mx, my = (p[1] + q[1]) / 2, (p[2] + q[2]) / 2
-    side(v) = (v[1] - mx) * nx + (v[2] - my) * ny       # ≤ 0: closer to p
+    half = (nx * nx + ny * ny) / 2
+    side(v) = ((v[1] - p[1]) * nx + (v[2] - p[2]) * ny) - half   # ≤ 0: closer to p
     out = NTuple{2,Float64}[]
     n = length(poly)
     for i in 1:n
@@ -188,17 +194,17 @@ function _clip_to_bisector(poly::Vector{NTuple{2,Float64}}, p::NTuple{2,Float64}
     return out
 end
 
-# Signed shoelace area of a ring, taken relative to its first vertex so that
-# coordinates far from zero do not cancel.
+# Signed shoelace area of a ring. A ring far from zero, relative to its size, is
+# shifted exactly to a local origin first (_exact_shift), so its coordinates do
+# not cancel; a ring near zero is summed as it is.
 function _shoelace(ring::AbstractVector{NTuple{2,Float64}})
     n = length(ring)
     n < 3 && return 0.0
-    x0, y0 = ring[1]
+    cx = _exact_shift(v[1] for v in ring); cy = _exact_shift(v[2] for v in ring)
     s = 0.0
-    @inbounds for i in 2:(n - 1)
-        xi, yi = ring[i][1] - x0, ring[i][2] - y0
-        xj, yj = ring[i + 1][1] - x0, ring[i + 1][2] - y0
-        s += xi * yj - xj * yi
+    @inbounds for i in 1:n
+        j = i == n ? 1 : i + 1
+        s += (ring[i][1] - cx) * (ring[j][2] - cy) - (ring[j][1] - cx) * (ring[i][2] - cy)
     end
     return s / 2
 end

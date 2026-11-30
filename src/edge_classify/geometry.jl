@@ -49,18 +49,21 @@ end
 
 # ---- Alpha-shape, boundary tracing, polygon geometry -------------------------
 
-# Circumradius of a triangle, computed relative to its first vertex: from absolute
-# coordinates far from zero the squared terms cancel and the radius loses digits.
+# Circumradius of a triangle. A triangle far from zero, relative to its size, is
+# shifted exactly to a local origin first (_exact_shift): from absolute coordinates
+# the squared terms cancel and the radius loses digits. Near zero it is computed
+# as it is.
 function _circumradius(p1, p2, p3)
-    ax, ay = p1
-    bx, by = p2[1] - ax, p2[2] - ay
-    cx, cy = p3[1] - ax, p3[2] - ay
-    d = 2 * (bx * cy - by * cx)
+    sx = _exact_shift((p1[1], p2[1], p3[1])); sy = _exact_shift((p1[2], p2[2], p3[2]))
+    ax, ay = p1[1] - sx, p1[2] - sy
+    bx, by = p2[1] - sx, p2[2] - sy
+    cx, cy = p3[1] - sx, p3[2] - sy
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
     abs(d) < 1e-30 && return Inf
-    b2 = bx^2 + by^2; c2 = cx^2 + cy^2
-    ux = (cy * b2 - by * c2) / d
-    uy = (bx * c2 - cx * b2) / d
-    return hypot(ux, uy)
+    a2 = ax^2 + ay^2; b2 = bx^2 + by^2; c2 = cx^2 + cy^2
+    ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d
+    uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d
+    return hypot(ux - ax, uy - ay)
 end
 
 function _trace_boundary_loops(boundary_edges::Vector{Tuple{Int,Int}})
@@ -104,16 +107,16 @@ function _trace_boundary_loops(boundary_edges::Vector{Tuple{Int,Int}})
     return loops
 end
 
-# Signed shoelace area, relative to the first vertex so that coordinates far from
-# zero do not cancel.
+# Signed shoelace area. A polygon far from zero, relative to its size, is shifted
+# exactly to a local origin first (_exact_shift); near zero it is summed as it is.
 function _polygon_area(verts::Vector{NTuple{2,Float64}})
     n = length(verts)
-    n < 3 && return 0.0
-    x0, y0 = verts[1]; s = 0.0
-    @inbounds for i in 2:(n - 1)
-        xi, yi = verts[i][1] - x0, verts[i][2] - y0
-        xj, yj = verts[i + 1][1] - x0, verts[i + 1][2] - y0
-        s += xi * yj - xj * yi
+    cx = n == 0 ? 0.0 : _exact_shift(v[1] for v in verts)
+    cy = n == 0 ? 0.0 : _exact_shift(v[2] for v in verts)
+    s = 0.0
+    @inbounds for i in 1:n
+        j = i == n ? 1 : i + 1
+        s += (verts[i][1] - cx) * (verts[j][2] - cy) - (verts[j][1] - cx) * (verts[i][2] - cy)
     end
     return s / 2
 end
