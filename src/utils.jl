@@ -174,9 +174,13 @@ function _voronoi_cell_areas(pts::AbstractVector)
         "Voronoi cells: coordinates must be finite, at most 1e150 from the middle of " *
         "the group's range on each axis, and either zero or not smaller than about " *
         "2^-200 of the group's span.")
-    halfspan(v) = ((lo, hi) = extrema(v); hi / 2 - lo / 2)       # halves: no overflow
-    (all(isfinite, xs) && all(isfinite, ys) && halfspan(xs) <= 1e150 &&
-     halfspan(ys) <= 1e150) || throw(range_error())
+    # Half the range of each axis at most 1e150: halves first (no overflow), and exact
+    # arithmetic when the rounded half-range lands on the bound itself.
+    R(x) = Rational{BigInt}(x)
+    within(v) = ((lo, hi) = extrema(v); d = hi / 2 - lo / 2;
+                 d < 1e150 || (d == 1e150 && R(hi) - R(lo) <= 2 * R(1e150)))
+    (all(isfinite, xs) && all(isfinite, ys) && within(xs) && within(ys)) ||
+        throw(range_error())
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
     xlo, xhi = extrema(first, local_pts); ylo, yhi = extrema(last, local_pts)
@@ -201,8 +205,8 @@ function _voronoi_cell_areas(pts::AbstractVector)
     hull = _hull_corners([Q[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
     a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
     # Areas are scaled back by dividing by s twice, not with ldexp, whose subnormal
-    # results are not always correctly rounded; s is Inf for a subnormal span, whose
-    # areas round to 0.0 anyway.
+    # results are not always correctly rounded; s is Inf for a span below 2^-1023,
+    # whose areas round to 0.0 anyway.
     s = 2.0^(-e)
     areas = [_clipped_cell_area!(a, b, hull, Q, tri, j) / s / s for j in eachindex(Q)]
     return (areas, tri)

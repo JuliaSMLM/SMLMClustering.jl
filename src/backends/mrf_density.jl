@@ -104,9 +104,9 @@ patch-interior detection at the cost of some boundary blur. Default
   a Delaunay triangulation is still computed to produce the neighbor graph.
   Whenever a tessellation is built (`density_estimator=:voronoi` or
   `graph_kind=:delaunay`), it raises `ArgumentError` on the groups
-  `VoronoiConfig` rejects: duplicate `(x, y)` coordinates, points on a straight
-  line or closer to one than about 1e-8 to 1e-7 of their span, or coordinates
-  out of range.
+  `VoronoiConfig` rejects, judged after conversion to `Float64`: duplicate
+  `(x, y)` coordinates, points on a straight line or closer to one than about
+  1e-8 to 1e-7 of their span, or coordinates out of range.
 - `graph_k::Int = 8`: k for the kNN graph when `graph_kind=:knn`. Ignored
   for `:delaunay`.
 - `inference::Symbol = :icm`: MRF inference algorithm. Only `:icm`
@@ -719,10 +719,11 @@ the lower regime and `-Inf` puts every emitter in the upper one.
 - `ArgumentError` if `n_regimes < 2`, `density_estimator` is unknown,
   `density_k < 1`, or the calibration SMLD has fewer valid emitters than
   `n_regimes` (after filtering NaN densities).
-- `ArgumentError` from the Voronoi density (`density_estimator = :voronoi`) if
-  the calibration SMLD has 3 or more emitters and has duplicate `(x, y)`
-  coordinates, lies on a straight line or closer to one than about 1e-8 to 1e-7
-  of its span, or has coordinates out of range (see `VoronoiConfig`).
+- `ArgumentError` from the Voronoi tessellation (`density_estimator = :voronoi`),
+  when it is built, if the calibration SMLD, converted to `Float64`, has
+  duplicate `(x, y)` coordinates, lies on a straight line or closer to one than
+  about 1e-8 to 1e-7 of its span, or has coordinates out of range (see
+  `VoronoiConfig`).
 - `ErrorException` if the GMM fit fails (variance collapse, all-equal
   densities). Try a different calibration ROI or fewer regimes.
 
