@@ -112,6 +112,9 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::VoronoiConfig)
 
         sub = view(smld.emitters, idxs)
         pts = [(sub[j].x, sub[j].y) for j in 1:n]  # μm
+        # Coordinates first (finite, in range), so (NaN, NaN) twice is not called a
+        # duplicate.
+        _check_coords([Float64(p[i]) for i in 1:2, p in pts])
 
         # Exactly coincident generators have no Voronoi cell between them.
         _has_coincident(pts) &&

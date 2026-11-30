@@ -113,6 +113,8 @@ end
 #
 # Behavior:
 # - n < 3: returns `(fill(NaN, n), nothing)` — no tessellation possible.
+# - coordinates not finite or out of range (_check_coords): `ArgumentError`, checked
+#   first, so two failed fits at (NaN, NaN) are not reported as duplicates.
 # - duplicate (x,y): raises `ArgumentError` before triangulation (mirrors
 #   `VoronoiConfig`'s guard: coincident generators have no cell between them).
 # - points on or near one line, or coordinates out of range: `ArgumentError` from
@@ -129,6 +131,7 @@ function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
         return (fill(NaN, n), nothing)
     end
     pts = [(emitters[j].x, emitters[j].y) for j in 1:n]  # μm
+    _check_coords([Float64(p[i]) for i in 1:2, p in pts])   # before duplicates: NaN, NaN
     _has_coincident(pts) &&
         throw(ArgumentError(
             "Voronoi-density helper: group of $n points contains duplicate " *

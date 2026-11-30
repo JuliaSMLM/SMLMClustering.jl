@@ -208,6 +208,14 @@ function _check_hopkins_polygon(p::Vector{NTuple{2,Float64}})
     return nothing
 end
 
+# Validate a Hopkins multi-cell region: every outer ring and hole finite.
+function _check_hopkins_cells(cells::Vector{CellPolygon})
+    all(c -> all(t -> isfinite(t[1]) && isfinite(t[2]), c.outer) &&
+             all(h -> all(t -> isfinite(t[1]) && isfinite(t[2]), h), c.holes), cells) ||
+        throw(ArgumentError("HopkinsConfig.region cell has non-finite vertices"))
+    return nothing
+end
+
 # Resolve cfg.region into one polygon (or nothing) per group, aligned with
 # `groups` (which _group_by_dataset returns in ascending dataset-id order).
 function _resolve_hopkins_regions(smld::SMLMData.BasicSMLD, cfg::HopkinsConfig, groups)
@@ -219,6 +227,7 @@ function _resolve_hopkins_regions(smld::SMLMData.BasicSMLD, cfg::HopkinsConfig, 
         # Prefer the published multi-cell mask; fall back to the single dominant-cell polygon.
         cells = get(smld.metadata, "edge_cells", nothing)
         if cells isa Vector{CellPolygon} && !isempty(cells)
+            _check_hopkins_cells(cells)
             return T[cells for _ in 1:ng]
         end
         poly = get(smld.metadata, "edge_outer_polygon", nothing)
@@ -232,6 +241,7 @@ function _resolve_hopkins_regions(smld::SMLMData.BasicSMLD, cfg::HopkinsConfig, 
         return T[poly for _ in 1:ng]
     elseif r isa Vector{CellPolygon}
         isempty(r) && throw(ArgumentError("HopkinsConfig.region MultiCellMask is empty"))
+        _check_hopkins_cells(r)
         return T[r for _ in 1:ng]
     elseif r isa Vector{NTuple{2,Float64}}
         _check_hopkins_polygon(r)

@@ -105,8 +105,9 @@ GMM split, or a fixed cutoff — to mask dense structure.
   normally. An empty SMLD yields empty extras vectors and `statistic = NaN`.
 - **Duplicate coordinates.** Coordinates are converted to `Float64` first, and
   this check and the next apply to the converted values. A group containing
-  exact-duplicate $(x, y)$ coordinates raises `ArgumentError` before triangulation (duplicate generators
-  are treated as a boundary-input issue, not a data-shape edge case — mirroring
+  exact-duplicate $(x, y)$ coordinates raises `ArgumentError` before
+  triangulation (duplicate generators are treated as a boundary-input issue,
+  not a data-shape edge case — mirroring
   `VoronoiConfig`'s guard). Deduplicate localizations beforehand.
 - **Groups on or near a line, coordinates out of range.** As in `VoronoiConfig`,
   a group of 3 or more points that lie on a straight line, or closer to one than about

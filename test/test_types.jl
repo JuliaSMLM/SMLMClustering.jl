@@ -88,6 +88,42 @@ struct _DummyClusterCfg <: AbstractClusterConfig end
         L = 1e150
         @test SMLMClustering._check_coords([0.0 2L; 0.0 0.0]) == [0.0 2L; 0.0 0.0]
         @test_throws ArgumentError SMLMClustering._check_coords([-eps(L) / 2 2L; 0.0 0.0])
+        # z is checked with use_3d = true.
+        e3(x, y, z) = SMLMData.Emitter3DFit{Float64}(x, y, z, 1000.0, 10.0, 0.01, 0.01, 0.02,
+                                                     50.0, 2.0; frame = 1, dataset = 1)
+        p3 = [(x, y, 0.01i) for (i, (x, y)) in enumerate(base)]
+        p3[7] = (p3[7][1], p3[7][2], Inf)
+        smld3 = BasicSMLD([e3(t...) for t in p3], IdealCamera(1:128, 1:128, 0.1), 1, 1, Dict{String,Any}())
+        @test_throws ArgumentError cluster(smld3, DBSCANConfig(eps_nm = 100.0, min_points = 5, use_3d = true))
+        @test_throws ArgumentError cluster(smld3, PrecisionDBSCANConfig(nsigma = 5.0, use_3d = true))
+        @test_throws ArgumentError cluster(smld3, HDBSCANConfig(use_3d = true))
+        @test_throws ArgumentError cluster(smld3, HierarchicalConfig(cut_threshold = 200.0, use_3d = true))
+        @test_throws ArgumentError cluster(smld3, PointHysteresisConfig(use_3d = true); seed = seed, support = support)
+        @test_throws ArgumentError cluster_statistics(smld3, HopkinsConfig(use_3d = true))
+        @test_throws ArgumentError cluster_statistics(smld3,
+            LocalContrastFeature(density_k = 5, background_k = 20, use_3d = true))
+        # A group too small for the Voronoi backends is skipped without being read: a
+        # two-point dataset holding an Inf coordinate beside a valid dataset.
+        e2(x, y, ds) = SMLMData.Emitter2DFit{Float64}(x, y, 1000.0, 10.0, 0.01, 0.01, 50.0, 2.0;
+                                                      frame = 1, dataset = ds)
+        ems = vcat([e2(x, y, 1) for (x, y) in base], [e2(Inf, 0.0, 2), e2(1.0, 1.0, 2)])
+        smld2 = BasicSMLD(ems, IdealCamera(1:128, 1:128, 0.1), 1, 2, Dict{String,Any}())
+        out, _ = cluster(smld2, VoronoiConfig())
+        @test all(e -> e.id == 0, out.emitters[end-1:end])
+        # Two failed fits at (NaN, NaN) are reported as non-finite, not as duplicates.
+        pn = copy(base); pn[3] = (NaN, NaN); pn[9] = (NaN, NaN)
+        smldn = BasicSMLD([e2(x, y, 1) for (x, y) in pn], IdealCamera(1:128, 1:128, 0.1), 1, 1,
+                          Dict{String,Any}())
+        for f in (() -> cluster(smldn, VoronoiConfig()),
+                  () -> cluster_statistics(smldn, VoronoiDensityConfig()))
+            err = try f(); nothing catch e; e end
+            @test err isa ArgumentError && occursin("finite", err.msg) && !occursin("duplicate", err.msg)
+        end
+        # A Hopkins region given as cells is checked like a polygon.
+        badcell = CellPolygon([(0.0, 0.0), (10.0, 0.0), (Inf, 10.0)])
+        smldh = BasicSMLD([e2(x, y, 1) for (x, y) in base], IdealCamera(1:128, 1:128, 0.1), 1, 1,
+                          Dict{String,Any}())
+        @test_throws ArgumentError cluster_statistics(smldh, HopkinsConfig(region = [badcell]))
     end
 
 end
