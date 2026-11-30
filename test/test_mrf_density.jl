@@ -278,6 +278,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # Equal variances of 1e308: the weight shift L σ²/(2δ) must not overflow.
         @test bnd(0.0, 1e308, 0.75, 2.0, 1e308, 0.25) ≈ 5.493061443340548e307 rtol = 1e-12
         @test bnd(0.0, 1e308, 0.5, 0.125, 1e308, 0.5) == 0.0625          # equal weights: the midpoint
+        @test bnd(0.0, 1e308, 0.49, 0.125, 1e308, 0.51) ≈ -3.200426769095936e307 rtol = 1e-12
         # The extreme-ratio case above, mirrored: 1/σ1² − 1/σ2² must not overflow.
         p = (0.0, 1e-12, 2e-156, 0.0, 1e300, 1.0)
         @test bnd(p...) ≈ 1.177410022515475e-6 rtol = 1e-12
@@ -692,6 +693,12 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # log(1/area) exactly as before.
         @test all(a -> SMLMClustering._log_inv_area(a) == log(1.0 / a), [1e-300, 1e-6, 0.37, 1.0, 2.5, 1e6, 1e300])
         @test SMLMClustering._log_inv_area(1e-309) ≈ -log(1e-309)
+        # Through cluster: the fifth emitter's log density, log(1/area), equals the
+        # threshold to the last bit, so it is foreground and the five form one cluster
+        # (-log(area) is one ulp lower and left four).
+        smld = _make_2d_smld([(0.0, 0.0, 1), (2.0, 0.0, 1), (0.0, 2.0, 1), (2.0, 2.0, 1), (0.8, 1.1, 1)])
+        _, info = cluster(smld, MRFDensityClusterConfig(regime_thresholds = [-0.6705411482266566]))
+        @test info.n_clusters == 1 && info.n_clustered == 5
         smld = _make_2d_smld([(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1e-308, 1), (1.0, 1e-308, 1), (2.0, 1.0, 1)])
         lr = SMLMClustering._log_density_values(smld, :voronoi, 20)
         @test all(isfinite, lr)

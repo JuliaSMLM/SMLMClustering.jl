@@ -316,7 +316,9 @@ end
 function _equal_variance_root(Q)
     mid = (Q.μ1 + Q.μ2) / 2
     Q.L == 0 && return mid
-    return mid - Q.L / 2 * (Q.σ²1 / (Q.μ2 - Q.μ1))
+    δ = Q.μ2 - Q.μ1
+    s = Q.σ²1 / δ                    # overflows only for an enormous variance
+    return isfinite(s) ? mid - Q.L / 2 * s : mid - Q.L / (2δ) * Q.σ²1
 end
 
 # L = log(σ1²/σ2²) − 2 log(w1/w2) = log(r), r = σ1² w2² / (σ2² w1²). Two separately
@@ -462,7 +464,10 @@ struct _PairCache{T,F}
     d::Dict{Tuple{Int,Int},T}
 end
 _PairCache{T}(f::F) where {T,F} = _PairCache{T,F}(f, Dict{Tuple{Int,Int},T}())
-Base.getindex(c::_PairCache, p::Tuple{Int,Int}) = get!(() -> c.f(p), c.d, p)
+function Base.getindex(c::_PairCache, p::Tuple{Int,Int})
+    @assert p[1] < p[2] "pair cache keys are (i, j) with i < j"
+    return get!(() -> c.f(p), c.d, p)
+end
 
 # ----------------------------------------------------------------------------
 # Hard-regime thresholds from a mean-sorted Gaussian fit; the rules are stated
@@ -486,10 +491,15 @@ function _regime_thresholds(fit)
     X = _PairCache{Vector{Float64}}(p -> _crossings(Q[p]))
     Bd = _PairCache{Float64}(p -> _boundary(Q[p]))
     b(i, j) = Bd[(i, j)]
-    # Dominance is antisymmetric and transitive, so some component survives; the
-    # guard covers rounding at a near-tangent pair.
-    alive = [all(i -> b(i, j) != Inf, 1:(j - 1)) && all(k -> b(j, k) != -Inf, (j + 1):K)
-             for j in 1:K]
+    # Rule 1: j is removed if some i is above it everywhere (pairwise boundary +Inf
+    # with a lower i, −Inf with an upper one). Only a component at least as broad
+    # can be above another everywhere, so candidates are tried broadest first,
+    # which finds a dominator in one or two pairs; the result does not depend on
+    # the order. Dominance is antisymmetric and transitive, so some component
+    # survives; the guard covers rounding at a near-tangent pair.
+    above(i, j) = i < j ? b(i, j) == Inf : b(j, i) == -Inf
+    by_breadth = sortperm(σ²; rev = true)
+    alive = [!any(i -> i != j && above(i, j), by_breadth) for j in 1:K]
     any(alive) || fill!(alive, true)
     while true
         S = findall(alive)
@@ -677,8 +687,10 @@ a stretch 1e-5 wide, one unit in the last place of one weight moves the boundary
 by up to 1.3e-13). An exact touch (possible only between two components with
 equal means, one narrower and lighter with the same weighted peak) is recognized
 exactly. A component whose lead over another is no more than a few rounding
-errors of the log densities, or that wins only on a stretch narrower than the
-spacing of floating-point values at the means, may be ranked either way.
+errors of the terms that make up the log densities (log weights, log variances,
+squared standardized distances; about 1e-15 when they are of order 10), or that
+wins only on a stretch narrower than the spacing of floating-point values at the
+means, may be ranked either way.
 
 So every non-empty regime contains a stretch where its component has the
 highest weighted density among the components not removed. A removed or dropped
