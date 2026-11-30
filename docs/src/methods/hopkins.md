@@ -139,8 +139,9 @@ With `per_dataset = true`, a `NaN` group is recorded in
   within rounding of a region edge (about 1e-16 of the coordinates) can be
   admitted or rejected depending on the polygon's vertex order, and a group or
   region smaller than about 1e-14 of its distance from zero is sampled coarsely or
-  not at all (`NaN`). Localization data is far from both: a 10 µm field would have
-  to sit about 1e9 m from zero.
+  not at all (`NaN`). The first can happen at any scale, but only to a reference
+  point within rounding of an edge (a chance of about 1e-15 per point); for the
+  second, a 10 µm field would have to sit about 1e9 m from zero.
 - **`n_samples` relative to group size.** `n_samples` must not exceed the number
   of points in a group; oversized requests yield `NaN` for that group. Smaller
   $m$ gives a noisier estimate, so pair small samples with more repeats.
