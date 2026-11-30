@@ -128,7 +128,7 @@ function _kde_valley_footprint(x::Vector{Float64}, y::Vector{Float64},
     @inbounds for i in 1:n
         X[1, i] = x[i]; X[2, i] = y[i]
     end
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     sigma = cfg.sigma_nm / 1000          # nm → µm
     rho = _kde_density(X, tree, sigma; rmax_sigma = cfg.rmax_sigma)
     rho_thr = 10^_kde_leftbase(log10.(rho .+ 1.0);

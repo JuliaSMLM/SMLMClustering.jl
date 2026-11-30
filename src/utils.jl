@@ -4,10 +4,8 @@
 
 # Build a d×n coordinate matrix in microns from a vector of emitters.
 # d = 2 when use_3d=false; d = 3 when use_3d=true (requires :z property).
-# Every backend that runs a neighbor search reads its coordinates here, so a NaN or
-# Inf coordinate is rejected here: the searches have no answer for it (on Julia 1.10
-# NearestNeighbors returns invalid neighbor indices for an Inf coordinate, which the
-# kNN graph of MRFDensityClusterConfig then wrote through, crashing Julia).
+# Every backend reads its coordinates here, and they are checked here
+# (_check_coords, below).
 function _coords_matrix(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, use_3d::Bool)
     n = length(emitters)
     if use_3d
@@ -28,11 +26,36 @@ function _coords_matrix(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, us
             X[2, i] = e.y
         end
     end
-    all(isfinite, X) || throw(ArgumentError(
-        "a localization has a non-finite coordinate (NaN or Inf); remove such " *
-        "localizations before clustering."))
+    return _check_coords(X)
+end
+
+# Whether the half-range of v is at most 1e150, decided exactly: halves first (no
+# overflow), and exact rational arithmetic when the rounded half-range lands on the
+# bound itself.
+function _halfrange_ok(v)
+    lo, hi = extrema(v)
+    d = hi / 2 - lo / 2
+    R(x) = Rational{BigInt}(x)
+    return d < 1e150 || (d == 1e150 && R(hi) - R(lo) <= 2 * R(1e150))
+end
+
+# The coordinates every neighbor search accepts: finite, and at most 1e150 from the
+# middle of their range on each axis, so no squared distance overflows. Otherwise
+# NearestNeighbors has no answer: for an Inf coordinate on Julia 1.10 it returns
+# invalid neighbor indices (the kNN graph of MRFDensityClusterConfig wrote through
+# them, crashing Julia), and when a squared distance overflows it leaves neighbor
+# slots unfilled. Returns X.
+function _check_coords(X::AbstractMatrix{Float64})
+    size(X, 2) == 0 && return X
+    (all(isfinite, X) && all(k -> _halfrange_ok(view(X, k, :)), axes(X, 1))) ||
+        throw(ArgumentError(
+            "coordinates must be finite and at most 1e150 from the middle of their " *
+            "range on each axis; remove localizations with a NaN or Inf coordinate first."))
     return X
 end
+
+# Every KD-tree in the package is built here, from checked coordinates.
+_kdtree(X::Matrix{Float64}) = NearestNeighbors.KDTree(_check_coords(X))
 
 # Symmetric n×n pairwise Euclidean distance matrix from a d×n column-major matrix.
 _pairwise_distances(X::Matrix{Float64}) = Distances.pairwise(Euclidean(), X; dims=2)
@@ -180,12 +203,8 @@ function _voronoi_cell_areas(pts::AbstractVector)
         "Voronoi cells: coordinates must be finite, at most 1e150 from the middle of " *
         "the group's range on each axis, and either zero or not smaller than about " *
         "2^-200 of the group's span.")
-    # Half the range of each axis at most 1e150: halves first (no overflow), and exact
-    # arithmetic when the rounded half-range lands on the bound itself.
-    R(x) = Rational{BigInt}(x)
-    within(v) = ((lo, hi) = extrema(v); d = hi / 2 - lo / 2;
-                 d < 1e150 || (d == 1e150 && R(hi) - R(lo) <= 2 * R(1e150)))
-    (all(isfinite, xs) && all(isfinite, ys) && within(xs) && within(ys)) ||
+    # Half the range of each axis at most 1e150, decided exactly (_halfrange_ok).
+    (all(isfinite, xs) && all(isfinite, ys) && _halfrange_ok(xs) && _halfrange_ok(ys)) ||
         throw(range_error())
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]

@@ -71,7 +71,8 @@ The per-point range queries are the expensive part and are run in parallel
 (`@threads`); each thread writes only its own point's neighbor list, so no
 per-thread scratch is needed and the result is independent of thread scheduling.
 Neighbor lists are sorted by index, making the CSR — and hence the labels —
-reproducible.
+reproducible. Coordinates, converted to `Float64`, must be finite and at most
+1e150 from the middle of their range on each axis; otherwise `ArgumentError`.
 """
 function build_precision_neighbor_graph(coords::AbstractMatrix{<:Real}, max_radius::Real)
     D, n = size(coords)
@@ -83,7 +84,7 @@ function build_precision_neighbor_graph(coords::AbstractMatrix{<:Real}, max_radi
         return PrecisionNeighborGraph(0, Int[1], Int[], Float64[], r, D)
     end
     X = Matrix{Float64}(coords)          # dense Float64 D×N for the KDTree
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     nbr_lists = Vector{Vector{Int}}(undef, n)
     dst_lists = Vector{Vector{Float64}}(undef, n)
     @threads for i in 1:n

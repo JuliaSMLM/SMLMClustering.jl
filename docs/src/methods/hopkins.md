@@ -57,7 +57,7 @@ independent repeats.
 
 | field | default | unit | meaning |
 |---|---|---|---|
-| `n_samples` | `20` | — | number of reference / sampled points $m$ per repeat; if it exceeds a group's point count, that group returns `NaN` (not an error) |
+| `n_samples` | `20` | — | number of reference / sampled points $m$ per repeat; if it exceeds a group's point count, that group returns `NaN` (not an error; a NaN or Inf coordinate still raises `ArgumentError`) |
 | `random_repeats` | `1` | — | number of independent repeats to average; higher reduces variance at linear cost |
 | `seed` | `nothing` | — | when set (`Int`), seeds an internal `Xoshiro` for reproducibility; when `nothing`, uses the global RNG |
 | `use_3d` | `false` | — | include the z-coordinate and use $d = 3$ in the formula |

@@ -37,7 +37,7 @@ function _compute_loop_diagnostics(
             push!(mask_rings, Set(h))
         end
     end
-    tree = NearestNeighbors.KDTree(Xorig)
+    tree = _kdtree(Xorig)
     K = min(_DIAG_DENSITY_K, max(n_orig, 1))   # clamp so small clouds don't throw on knn
     inv_pi = 1 / π
 

@@ -73,8 +73,9 @@ deep-copies the input emitters and writes cluster labels onto the copy's
 `cfg.remove_unclustered` is `true` the returned SMLD contains only
 clustered emitters.
 
-Coordinates must be finite: a localization with a NaN or Inf `x` or `y` (or
-`z` with `use_3d = true`) raises `ArgumentError` when a backend reads the
+Coordinates, converted to `Float64`, must be finite and at most 1e150 from the
+middle of the group's range on each axis (`x`, `y`, and `z` with
+`use_3d = true`): otherwise a backend raises `ArgumentError` when it reads the
 coordinates of its group (a group too small for the backend can be skipped
 without being read).
 
@@ -178,8 +179,10 @@ not a fresh copy. This asymmetry is intentional: copying for a read-only
 operation is wasted work, and statistic backends never have a label to
 write back.
 
-Coordinates must be finite, as for [`cluster`](@ref): a NaN or Inf coordinate
-raises `ArgumentError` when a backend reads the coordinates of its group.
+Coordinates must be valid as for [`cluster`](@ref) (finite after conversion to
+`Float64`, and at most 1e150 from the middle of the group's range on each
+axis): otherwise a backend raises `ArgumentError` when it reads the
+coordinates of its group.
 
 Dispatch on `AbstractStatisticsConfig` alone has no implementation —
 concrete backends supply a method specialized on their own config type.

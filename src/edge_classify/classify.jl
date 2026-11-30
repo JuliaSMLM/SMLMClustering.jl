@@ -14,7 +14,9 @@ per-emitter class lives **only** in `info.class` (with the `in_cell` / `interior
 accessors) — it is deliberately *not* mirrored into the metadata, because a
 per-emitter side-list desyncs the moment a downstream step subsets emitters. The
 coordinate method is the computational core and returns the `info` directly;
-`fov_um = (xmin, xmax, ymin, ymax)` in µm.
+`fov_um = (xmin, xmax, ymin, ymax)` in µm. Coordinates, converted to `Float64`,
+must be finite and at most 1e150 from the middle of their range on each axis;
+otherwise `ArgumentError`.
 """
 function classify_emitters(smld::SMLMData.BasicSMLD, cfg::AbstractEdgeClassifyConfig)
     n = length(smld.emitters)
@@ -50,6 +52,7 @@ function classify_emitters(x_um::AbstractVector{<:Real}, y_um::AbstractVector{<:
     validate(cfg)
     t0 = time_ns()
     x = collect(Float64, x_um); y = collect(Float64, y_um)
+    _check_coords(permutedims(hcat(x, y)))      # finite, in range: see _check_coords
     raw = _classify(x, y, fov, cfg)
     return _build_info(raw, cfg, fov, t0)
 end

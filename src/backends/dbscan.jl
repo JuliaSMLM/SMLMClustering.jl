@@ -134,7 +134,7 @@ function _dbscan_labels(X::Matrix{Float64}, r::Float64, min_points::Int)
     n = size(X, 2)
     labels = zeros(Int, n)
     n == 0 && return labels
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     core = Vector{Bool}(undef, n)      # Vector{Bool}, not BitVector: written from threads
     Threads.@threads for i in 1:n
         core[i] = NearestNeighbors.inrangecount(tree, view(X, :, i), r) >= min_points

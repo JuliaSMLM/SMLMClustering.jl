@@ -109,7 +109,7 @@ function _local_contrast_group!(contrast::Vector{Float64},
     end
     sub = view(emitters, idxs)
     X = _coords_matrix(sub, use_3d)
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     fine_local = Vector{Float64}(undef, n)
 
     @threads for j in 1:n

@@ -34,7 +34,7 @@ end
 function _cell_mask(X::Matrix{Float64}, k_list, rho_thresh::Float64)
     n_total = size(X, 2)
     (isempty(k_list) || n_total <= 1) && return trues(n_total)
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     mask = trues(n_total)
     for K in k_list
         Keff = min(Int(K), n_total - 1)
@@ -187,7 +187,7 @@ function _knn_distances(X::Matrix{Float64}, k::Int)
     n = size(X, 2)
     keff = min(k, n - 1)
     keff < 1 && return zeros(n)
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     _, dists = NearestNeighbors.knn(tree, X, keff + 1, true)
     return Float64[d[end] for d in dists]
 end
@@ -238,7 +238,7 @@ function _relative_core_filter(x::Vector{Float64}, y::Vector{Float64},
     @inbounds for k in 1:m
         X[1, k] = x[idx[k]]; X[2, k] = y[idx[k]]
     end
-    tree = NearestNeighbors.KDTree(X)
+    tree = _kdtree(X)
     cnt = Vector{Int}(undef, m)
     @inbounds for k in 1:m
         cnt[k] = length(NearestNeighbors.inrange(tree, view(X, :, k), r_um)) - 1

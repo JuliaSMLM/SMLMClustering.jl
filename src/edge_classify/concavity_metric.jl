@@ -16,7 +16,9 @@ outer polygon boundary; (2) it is not inside an "intracellular void" loop
 density ρ_K(K=128) is `<= rho_lo`.
 
 `buffer_um` is a diagnostic parameter (default 2.0 µm), not part of the classifier
-config.
+config. Coordinates must be valid as for [`classify_emitters`](@ref) (finite, and
+at most 1e150 from the middle of their range on each axis); otherwise
+`ArgumentError`.
 """
 function compute_concavity_metric(
     info::EdgeClassifyInfo,
@@ -50,7 +52,7 @@ function compute_concavity_metric(
     @inbounds for i in 1:n
         Xorig[1, i] = x_um[i]; Xorig[2, i] = y_um[i]
     end
-    tree = NearestNeighbors.KDTree(Xorig)
+    tree = _kdtree(Xorig)
 
     K_density = 128
     rho_all = _knn_K_density(Xorig, K_density, tree)

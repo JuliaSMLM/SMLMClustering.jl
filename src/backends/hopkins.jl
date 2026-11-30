@@ -141,7 +141,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
     # hang; on exhaustion the group's H is NaN.
     max_attempts = use_region ? 1000 : 1
 
-    tree = KDTree(X)
+    tree = _kdtree(X)
     Hs = Vector{Float64}(undef, repeats)
 
     # Workspace for sampling n_samples indices without replacement via partial

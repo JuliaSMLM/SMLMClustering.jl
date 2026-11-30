@@ -35,14 +35,16 @@ struct _DummyClusterCfg <: AbstractClusterConfig end
 
     @testset "non-finite coordinates raise ArgumentError" begin
         # Every backend that reads coordinates rejects a NaN or Inf one (an Inf one
-        # crashed the kNN-graph MRF on Julia 1.10, through invalid neighbor indices).
+        # crashed the kNN-graph MRF on Julia 1.10, through invalid neighbor indices),
+        # and one more than 1e150 from the middle of its range (squared distances
+        # overflow, and NearestNeighbors leaves neighbor slots unfilled).
         rng = Random.Xoshiro(1)
         base = vcat([(5 + 0.05randn(rng), 5 + 0.05randn(rng)) for _ in 1:60],
                     [(10rand(rng), 10rand(rng)) for _ in 1:60])
         n = length(base)
         seed = falses(n); seed[1] = true
         support = falses(n); support[1:5] .= true
-        for bad in (Inf, -Inf, NaN), axis in 1:2
+        for bad in (Inf, -Inf, NaN, 1e200), axis in 1:2
             pts = copy(base)
             pts[7] = axis == 1 ? (bad, pts[7][2]) : (pts[7][1], bad)
             ems = [SMLMData.Emitter2DFit{Float64}(x, y, 1000.0, 10.0, 0.01, 0.01, 50.0, 2.0;
@@ -65,6 +67,27 @@ struct _DummyClusterCfg <: AbstractClusterConfig end
             @test_throws ArgumentError cluster_statistics(smld,
                 LocalContrastFeature(density_k = 5, background_k = 20))   # defaults skip 120 points
         end
+        # The functions that take coordinates directly check them too.
+        x = [0.02i for i in 0:15 for j in 0:15]; y = [0.02j for i in 0:15 for j in 0:15]
+        for cfg in (OuterPolygonConfig(), KdeValleyConfig()), bad in (Inf, NaN, 1e200)
+            xb = copy(x); xb[1] = bad
+            @test_throws ArgumentError classify_emitters(xb, y, cfg; fov_um = (-1.0, 1.32, -1.0, 1.32))
+        end
+        info = classify_emitters(x, y, OuterPolygonConfig(); fov_um = (-1.0, 1.32, -1.0, 1.32))
+        xb = copy(x); xb[1] = Inf
+        @test_throws ArgumentError compute_concavity_metric(info, xb, y)
+        @test_throws ArgumentError SMLMClustering.build_precision_neighbor_graph([0.0 0.1 Inf; 0.0 0.1 0.2], 1.0)
+        @test_throws ArgumentError SMLMClustering.build_precision_neighbor_graph([0.0 1e200; 0.0 0.0], 1.0)
+        # Hopkins sampled an infinite query point from finite coordinates near floatmax.
+        M = floatmax(Float64)
+        ems = [SMLMData.Emitter2DFit{Float64}(x, y, 1000.0, 10.0, 0.01, 0.01, 50.0, 2.0;
+                                              frame = 1, dataset = 1) for (x, y) in ((-M, 0.0), (M, 1.0))]
+        smld = BasicSMLD(ems, IdealCamera(1:128, 1:128, 0.1), 1, 1, Dict{String,Any}())
+        @test_throws ArgumentError cluster_statistics(smld, HopkinsConfig(n_samples = 1, seed = 1))
+        # The bound is exact: a half-range of exactly 1e150 passes, a hair more does not.
+        L = 1e150
+        @test SMLMClustering._check_coords([0.0 2L; 0.0 0.0]) == [0.0 2L; 0.0 0.0]
+        @test_throws ArgumentError SMLMClustering._check_coords([-eps(L) / 2 2L; 0.0 0.0])
     end
 
 end

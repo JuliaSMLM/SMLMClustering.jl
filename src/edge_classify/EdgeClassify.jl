@@ -21,7 +21,7 @@ using Statistics
 using Dates
 import SMLMData
 import ..SMLMClustering: _point_in_polygon, build_mask, in_region, CellPolygon, MultiCellMask,
-    _exact_shift
+    _exact_shift, _check_coords, _kdtree
 
 export classify_emitters,
        AbstractEdgeClassifyConfig,
