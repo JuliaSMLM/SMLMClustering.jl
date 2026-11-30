@@ -238,15 +238,16 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # A nonzero coordinate that scaling would flush to zero is out of range too.
         @test_throws ArgumentError areas([(0.0, 0.0), (nextfloat(0.0), 0.0), (2.0, 0.0), (0.0, 2.0)])
         # The 1e150 limit is measured from the middle of each axis's range, wherever the
-        # group sits: a rectangle 1.5e150 wide with a corner at zero keeps its exact
-        # quarter areas, and one 2.1e150 wide is out of range.
-        @test all(isapprox.(areas([(0.0, 0.0), (1.5e150, 0.0), (0.0, 1e149), (1.5e150, 1e149)]),
-                            3.75e298; rtol = 1e-12))
+        # group sits: a rectangle 1.5e150 wide with a corner at zero keeps its quarter
+        # areas (to rounding), and one 2.1e150 wide is out of range.
+        q = areas([(0.0, 0.0), (1.5e150, 0.0), (0.0, 1e149), (1.5e150, 1e149)])
+        @test length(q) == 4 && all(isapprox.(q, 3.75e298; rtol = 1e-12))
         @test_throws ArgumentError areas([(0.0, 0.0), (2.1e150, 0.0), (0.0, 1e149), (2.1e150, 1e149)])
         # A half-range that rounds onto 1e150 is decided exactly: just above is out.
         L = 1e150
         @test_throws ArgumentError areas([(-eps(L) / 2, 0.0), (2L, 0.0), (-eps(L) / 2, L), (2L, L)])
-        @test all(>(0), areas([(0.0, 0.0), (2L, 0.0), (0.0, L), (2L, L)]))
+        q = areas([(0.0, 0.0), (2L, 0.0), (0.0, L), (2L, L)])
+        @test length(q) == 4 && all(>(0), q)
         # A subnormal span is scaled without overflow; its areas underflow to zero.
         L = 2.0^-1024
         @test areas([(0.0, 0.0), (L, 0.0), (0.0, L)]) == zeros(3)

@@ -103,13 +103,13 @@ GMM split, or a fixed cutoff — to mask dense structure.
 - **Small groups.** Any group with fewer than 3 points cannot be tessellated;
   those emitters receive `NaN` density and `NaN` area while other groups proceed
   normally. An empty SMLD yields empty extras vectors and `statistic = NaN`.
-- **Duplicate coordinates.** A group containing exact-duplicate $(x, y)$
-  coordinates raises `ArgumentError` before triangulation (duplicate generators
+- **Duplicate coordinates.** Coordinates are converted to `Float64` first, and
+  this check and the next apply to the converted values. A group containing
+  exact-duplicate $(x, y)$ coordinates raises `ArgumentError` before triangulation (duplicate generators
   are treated as a boundary-input issue, not a data-shape edge case — mirroring
   `VoronoiConfig`'s guard). Deduplicate localizations beforehand.
 - **Groups on or near a line, coordinates out of range.** As in `VoronoiConfig`,
-  coordinates are converted to `Float64` first and judged as converted: a group
-  of 3 or more points that lie on a straight line, or closer to one than about
+  a group of 3 or more points that lie on a straight line, or closer to one than about
   1e-8 to 1e-7 of their span, raises `ArgumentError`, and so does a group whose
   coordinates are not finite, lie more than 1e150 from the middle of the group's
   range on either axis, or are nonzero but smaller than about 2^-200 of the

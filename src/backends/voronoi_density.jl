@@ -53,11 +53,12 @@ Configuration for the per-emitter Voronoi-density spatial-statistic backend.
 - Groups with fewer than 3 points: those emitters receive `NaN` density and
   `NaN` area. Other groups proceed normally.
 - Empty SMLD: empty per-emitter vectors, `statistic = NaN`.
+- Coordinates are converted to `Float64` first; the checks below apply to the
+  converted values.
 - Group with exact-duplicate `(x, y)` coordinates: `ArgumentError` raised
   before triangulation (mirrors `VoronoiConfig`'s guard — duplicate
   coordinates are a boundary-input issue, not a data-shape edge case).
-- Group of 3 or more points that, once converted to `Float64`, lie on a
-  straight line, or closer to one than about 1e-8 to 1e-7 of their span, or
+- Group of 3 or more points that lie on a straight line, or closer to one than about 1e-8 to 1e-7 of their span, or
   have coordinates that are not finite, lie more than 1e150 from the middle of
   the group's range on either axis, or are nonzero but smaller than about
   2^-200 of the group's span: `ArgumentError`, as in `VoronoiConfig`.

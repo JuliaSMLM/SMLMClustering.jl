@@ -4,6 +4,10 @@
 
 # Build a d×n coordinate matrix in microns from a vector of emitters.
 # d = 2 when use_3d=false; d = 3 when use_3d=true (requires :z property).
+# Every backend that runs a neighbor search reads its coordinates here, so a NaN or
+# Inf coordinate is rejected here: the searches have no answer for it (on Julia 1.10
+# NearestNeighbors returns invalid neighbor indices for an Inf coordinate, which the
+# kNN graph of MRFDensityClusterConfig then wrote through, crashing Julia).
 function _coords_matrix(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, use_3d::Bool)
     n = length(emitters)
     if use_3d
@@ -16,7 +20,6 @@ function _coords_matrix(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, us
             X[2, i] = e.y
             X[3, i] = e.z
         end
-        return X
     else
         X = Matrix{Float64}(undef, 2, n)
         @inbounds for i in 1:n
@@ -24,8 +27,11 @@ function _coords_matrix(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, us
             X[1, i] = e.x
             X[2, i] = e.y
         end
-        return X
     end
+    all(isfinite, X) || throw(ArgumentError(
+        "a localization has a non-finite coordinate (NaN or Inf); remove such " *
+        "localizations before clustering."))
+    return X
 end
 
 # Symmetric n×n pairwise Euclidean distance matrix from a d×n column-major matrix.
@@ -184,7 +190,7 @@ function _voronoi_cell_areas(pts::AbstractVector)
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
     xlo, xhi = extrema(first, local_pts); ylo, yhi = extrema(last, local_pts)
-    # Scale by 2^-e with ldexp (2.0^-e overflows for a subnormal span); exact, since an
+    # Scale by 2^-e with ldexp (2.0^-e overflows for a span below 2^-1023); exact, since an
     # accepted nonzero coordinate stays far above the subnormal range.
     e = exponent(max(xhi - xlo, yhi - ylo))
     Q = [(ldexp(x, -e) + 0.0, ldexp(y, -e) + 0.0) for (x, y) in local_pts]  # span in [1, 2)

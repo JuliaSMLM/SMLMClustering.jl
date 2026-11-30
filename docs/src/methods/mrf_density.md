@@ -272,12 +272,13 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   provides no 3D Voronoi). Use `DBSCANConfig` or `HierarchicalConfig` for 3D.
 - **Groups with fewer than 3 points** are tagged all-noise (too small to
   tessellate) and recorded as `λ = NaN`, means `= NaN`.
-- **Exact-duplicate `(x, y)` coordinates** raise `ArgumentError` only when a Voronoi
+- **Exact-duplicate `(x, y)` coordinates** (compared after conversion to
+  `Float64`, as are the checks below) raise `ArgumentError` only when a Voronoi
   tessellation is actually built — i.e. `density_estimator = :voronoi` or
   `graph_kind = :delaunay`. With `density_estimator = :knn` *and* `graph_kind = :knn`,
   no Voronoi guard runs and duplicates are not rejected. The same tessellation
-  also raises `ArgumentError` for a group of 3 or more points that, once
-  converted to `Float64`, lie on a straight line or closer to one than about
+  also raises `ArgumentError` for a group of 3 or more points that lie on a
+  straight line or closer to one than about
   1e-8 to 1e-7 of their span, or have coordinates out of range (see
   `VoronoiConfig`).
 - **Per-dataset GMM fit.** With `per_dataset=true` each dataset is fit and
