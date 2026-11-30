@@ -308,6 +308,17 @@ end
 # log(a/b) to full relative precision, also when a ≈ b (a − b is then exact).
 _log_ratio(a::Float64, b::Float64) = 0.5 < a / b < 2.0 ? log1p((a - b) / b) : log(a / b)
 
+# log(σ1²/σ2²) − 2 log(w1/w2) = log(r), r = σ1² w2² / (σ2² w1²) formed exactly as a
+# rational: exactly 0 when r = 1, and otherwise of the right sign, however close r
+# is to 1.
+function _log_ratio_exact(σ²1::Float64, σ²2::Float64, w1::Float64, w2::Float64)
+    q(x) = Rational{BigInt}(x)
+    r = q(σ²1) * q(w2)^2 / (q(σ²2) * q(w1)^2)
+    r == 1 && return 0.0
+    x = Float64(r - 1)
+    return x > -0.5 ? log1p(x) : log(Float64(r))
+end
+
 # ----------------------------------------------------------------------------
 # The quadratic 2g = A x² + B x + C above, written in t = x − c, c the mean of
 # the narrower component (μ1 when the variances are equal). With δ = μ2 − μ1 and
@@ -318,14 +329,22 @@ _log_ratio(a::Float64, b::Float64) = 0.5 < a / b < 2.0 ? log1p((a - b) / b) : lo
 # Every coefficient is built from differences of the inputs: A from σ2² − σ1²,
 # the log ratios with log1p near 1, Δ without subtracting B² from 4AC. Squared
 # means are never subtracted. So nearly equal means, variances or weights keep
-# their digits, an exact tangency stays a touch, and Δ cancels only as much as
-# the pair is close to tangent. Returns (A, B, C, Δ, c).
+# their digits, and Δ cancels only as much as the pair is close to tangent.
+#
+# An exact tangency needs δ = 0: otherwise Δ = 0 would need A ≠ 0 and
+# L = δ²/(σ1² σ2² A), a nonzero rational number, while L = log(r) with r
+# rational is irrational unless r = 1. At δ = 0 the pair
+# touches exactly when r = σ1² w2² / (σ2² w1²) is 1, and the sign of L decides
+# whether the two cross at all. Two rounded log ratios can get that sign wrong,
+# so there r is formed exactly (Float64 values are exact rationals) and L is its
+# log. Returns (A, B, C, Δ, c).
 # ----------------------------------------------------------------------------
 function _centered_quadratic(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
     δ = μ2 - μ1
     A = (σ²2 - σ²1) / σ²1 / σ²2
-    L = _log_ratio(σ²1, σ²2) - 2 * _log_ratio(w1, w2)
+    L = δ == 0 ? _log_ratio_exact(σ²1, σ²2, w1, w2) :
+                 _log_ratio(σ²1, σ²2) - 2 * _log_ratio(w1, w2)
     Δ = 4.0 * (δ^2 / σ²1 / σ²2 - A * L)
     σ²2 < σ²1 && return A, 2.0 * δ / σ²1, L + δ^2 / σ²1, Δ, μ2
     return A, 2.0 * δ / σ²2, L - δ^2 / σ²2, Δ, μ1
@@ -590,6 +609,13 @@ each regime is one interval of log-density, in that order.
    and the walk is rerun. One component is removed per pass, the one with the
    lowest mean first. A component is tested only inside the interval the walk
    gives it. Ties count as highest; touching the top at a single point does not.
+
+Precision: boundaries and comparisons are computed from differences of the
+fitted means, variances and weights, so nearly equal values keep their digits.
+An exact touch (possible only between two components with equal means, one
+narrower and lighter with the same weighted peak) is recognized exactly. A
+component that leads another by less than floating-point rounding, about 1e-15
+in log density, may be ranked either way.
 
 So every non-empty regime contains a stretch where its component has the
 highest weighted density among the components not removed. A removed or dropped

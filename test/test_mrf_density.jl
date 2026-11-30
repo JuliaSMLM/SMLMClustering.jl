@@ -259,14 +259,68 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test all(between)
         # Equal means, the narrow component's weighted peak exactly equal to the broad
         # one's: it touches the top at the mean only, so the broad component wins
-        # everywhere (-Inf) and the narrow one gets no regime. The squared-mean form
-        # turned the touch into a short crossing and gave it everything below the mean.
-        for μ in (0.5, 7.25)
-            @test bnd(μ, 1.0, 0.125, μ, 49.0, 0.875) == -Inf
-            f = (means = [μ, μ], vars = [1.0, 49.0], weights = [0.125, 0.875])
-            @test SMLMClustering._regime_thresholds(f) == [-Inf]
+        # everywhere and the narrow one gets no regime (-Inf when the narrow one is the
+        # lower component, Inf when it is the upper). The squared-mean form turned the
+        # touch into a short crossing and gave it everything below the mean, and two
+        # rounded log ratios still did for some pairs. Exact touches: odd a < b with
+        # a + b = P a power of 2, variances a²·2^e and b²·2^e, weights a/P and b/P.
+        # Nudging the narrow weight one ulp up makes it lead at the mean, so it wins a
+        # short stretch and keeps a regime; one ulp down, it never wins.
+        thr = SMLMClustering._regime_thresholds
+        n_touch = 0
+        touch_ok = Bool[]; up_ok = Bool[]; down_ok = Bool[]
+        for P in (8, 32, 256, 1024), a in 1:2:(P - 1), e in (-40, -4, 0, 3), μ in (0.5, 3.4604402001386956, 7.25)
+            b = P - a
+            (a < b && gcd(a, b) == 1) || continue
+            sn, sb, wn, wb = a^2 * 2.0^e, b^2 * 2.0^e, a / P, b / P
+            n_touch += 1
+            push!(touch_ok, bnd(μ, sn, wn, μ, sb, wb) == -Inf && thr((means = [μ, μ], vars = [sn, sb], weights = [wn, wb])) == [-Inf] &&
+                            bnd(μ, sb, wb, μ, sn, wn) == Inf && thr((means = [μ, μ], vars = [sb, sn], weights = [wb, wn])) == [Inf])
+            tu = thr((means = [μ, μ], vars = [sn, sb], weights = [nextfloat(wn), wb]))
+            push!(up_ok, isfinite(only(tu)) && only(tu) > μ)
+            push!(down_ok, thr((means = [μ, μ], vars = [sn, sb], weights = [prevfloat(wn), wb])) == [-Inf])
         end
-        @test (@test_logs (:warn,) SMLMClustering._warn_empty_regimes([-Inf], 2)) == [1]
+        @test n_touch > 1000
+        @test all(touch_ok)
+        @test all(up_ok)
+        @test all(down_ok)
+        @test thr((means = [0.5, 0.5], vars = [3.0625, 39.0625], weights = [0.21875, 0.78125])) == [-Inf]
+    end
+
+    @testset "pairwise crossings against a 512-bit reference" begin
+        cross = SMLMClustering._gaussian_crossings
+        function refx(m1, v1, w1, m2, v2, w2)
+            setprecision(BigFloat, 512) do
+                μ1, s1, a, μ2, s2, b = big.((m1, v1, w1, m2, v2, w2))
+                A = 1 / s1 - 1 / s2
+                B = -2 * (μ1 / s1 - μ2 / s2)
+                C = μ1^2 / s1 - μ2^2 / s2 + log(s1 / s2) - 2 * log(a / b)
+                A == 0 && return B == 0 ? Float64[] : [Float64(-C / B)]
+                D = B^2 - 4A * C
+                D <= 0 && return Float64[]
+                sort(Float64.([(-B - sqrt(D)) / (2A), (-B + sqrt(D)) / (2A)]))
+            end
+        end
+        # Means far apart or a few ulps apart, variances from 1e-12 to 1, their ratio
+        # near 1 or spread widely, any weights.
+        rng = Xoshiro(18)
+        ok = Bool[]; n_two = 0; n_close = 0
+        for _ in 1:3000
+            m1 = 10 * rand(rng)
+            close = rand(rng) < 0.5
+            n_close += close
+            m2 = close ? m1 + rand(rng, 1:1000) * eps(m1) : m1 + 3 * rand(rng)
+            v1 = 10.0^(-12 + 12 * rand(rng))
+            v2 = v1 * (rand(rng) < 0.5 ? 1 + rand(rng) : exp(4 * randn(rng)))
+            a, b = rand(rng), rand(rng)
+            got = sort(cross(m1, v1, a, m2, v2, b))
+            want = refx(m1, v1, a, m2, v2, b)
+            n_two += length(want) == 2
+            tol = 1e-9 * (abs(m1) + sqrt(max(v1, v2)))
+            push!(ok, length(got) == length(want) && all(abs.(got .- want) .<= tol))
+        end
+        @test n_close > 1000 && n_two > 1000
+        @test all(ok)
     end
 
     @testset "regime thresholds: a component that never wins gets an empty regime" begin
