@@ -62,7 +62,8 @@ Repeats are averaged.
   must together meet the coordinate rule of [`cluster_statistics`](@ref) (finite, at
   most 1e150 from the middle of their range on each axis); otherwise `ArgumentError`.
   Reference points are drawn and tested in the data's own coordinates, so their
-  precision is that of the coordinates: a point within rounding of a region edge
+  precision is that of the coordinates (for lengths above the lower limit of about
+  1e-150 µm in [`cluster`](@ref)): a point within rounding of a region edge
   can be admitted or rejected depending on the polygon's vertex order, and a group
   or region smaller than about 1e-14 of its distance from zero is sampled coarsely
   or not at all (`NaN`).

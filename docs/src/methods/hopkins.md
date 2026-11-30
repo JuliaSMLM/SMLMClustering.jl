@@ -139,11 +139,10 @@ With `per_dataset = true`, a `NaN` group is recorded in
   within rounding of a region edge (about 1e-16 of the coordinates) can be
   admitted or rejected depending on the polygon's vertex order, and a group or
   region smaller than about 1e-14 of its distance from zero is sampled coarsely or
-  not at all (`NaN`). The first can happen at any scale, but only to a reference
-  point within rounding of an edge, a chance per point of roughly one over the
-  number of rounding steps across the region (about 1e-14 for a 10 µm region within
-  1 mm of zero); for the second, a 10 µm field would have to sit about 1e9 m from
-  zero.
+  not at all (`NaN`). The first needs a reference point within rounding of an
+  edge; for the second, a 10 µm field would have to sit about 1e9 m from zero.
+  Both assume lengths above the package's lower limit of about 1e-150 µm (see
+  `cluster`), below which the arithmetic itself can underflow.
 - **`n_samples` relative to group size.** `n_samples` must not exceed the number
   of points in a group; oversized requests yield `NaN` for that group. Smaller
   $m$ gives a noisier estimate, so pair small samples with more repeats.

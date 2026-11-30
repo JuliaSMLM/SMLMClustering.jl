@@ -29,8 +29,8 @@ info           = classify_emitters(x_um, y_um, cfg::AbstractEdgeClassifyConfig; 
   subsets emitters; only the *geometry* — safe under subsetting — is mirrored.)
 - **Coordinate form** (computational core): returns the `info` directly.
   `fov_um = (xmin, xmax, ymin, ymax)` in µm: four finite reals of one type, such as four
-  `Float64`; they are converted to `Float64`, and each pair must stay strictly ordered
-  after that conversion.
+  `Float64`; they are converted to `Float64`, and the converted values must be finite,
+  with each pair strictly ordered.
 
 ## Concept
 

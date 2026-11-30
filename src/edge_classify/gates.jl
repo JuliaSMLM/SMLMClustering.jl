@@ -90,8 +90,9 @@ function _footprint_fill(xs::Vector{Float64}, ys::Vector{Float64},
                          bin::Float64 = 0.2, closing::Int = 3)
     x0, x1 = _raster_bounds(xs, fov[1], fov[2])
     y0, y1 = _raster_bounds(ys, fov[3], fov[4])
-    # The raster spans the field of view (and up to its width again on each side);
-    # refuse one too large to allocate before converting its size to Int.
+    # The raster spans the localizations, clamped to the field of view widened by its
+    # width on each side (_raster_bounds); refuse one too large to allocate before
+    # converting its size to Int.
     nxf = max(1.0, ceil((x1 - x0) / bin) + 1); nyf = max(1.0, ceil((y1 - y0) / bin) + 1)
     # 2^26 bins already take about 1.5 GB in the flood fill below.
     nxf * nyf <= 2.0^26 || throw(ArgumentError(
