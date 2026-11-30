@@ -77,8 +77,10 @@ neighborhood test is the Euclidean distance $\le \varepsilon_{\mu m}$ in micron
 space. The comparison is made on squared distances in `Float64`, so a pair placed
 at exactly ε in decimal can land on either side: at `eps_nm = 100`, points at
 x = 1.0 and 1.1 µm differ by 0.10000000000000009 and are not neighbors, while
-(0, 0) and (0.3, 0.4) at `eps_nm = 500` are. Neighbor queries use a KD-tree,
-which is what gives the backend its sub-quadratic scaling. Two passes run over the tree and store no neighbor list:
+(0, 0) and (0.3, 0.4) at `eps_nm = 500` are. Neighbor queries use a KD-tree, so
+the time grows with the number of pairs within ε rather than with all n² pairs; when
+most points lie within ε of each other the two are the same and the time is
+quadratic. Two passes run over the tree and store no neighbor list:
 each point's neighbors are counted to find the core points (threaded, without
 building the neighbor list), and clusters are then grown in index order from each
 unlabeled core point, range-querying core points only; every unlabeled point
@@ -171,10 +173,12 @@ count.
 - **`min_points` semantics.** The same value sets both the core-point threshold
   and the minimum cluster size: a cluster whose final membership is below
   `min_points` is dropped (its points become noise). That can happen only when a
-  neighboring cluster with a lower id takes some of its border points. Those border
-  points then become noise even when a core point of a surviving cluster lies
-  within ε of them, and which clusters survive can depend on the order of the
-  emitters. `min_points`
+  neighboring cluster with a lower id takes some of its border points; the border
+  points it takes keep the lower id. A border point belongs to the lowest-id
+  cluster that reaches it even if that cluster is then dropped, so a dropped
+  cluster's own border points become noise even when a core point of a surviving
+  cluster lies within ε of them. Which clusters survive can depend on the order of
+  the emitters. `min_points`
   must be `≥ 1`; `eps_nm` must be `> 0`. Both are validated at the start of the call
   and raise `ArgumentError` otherwise.
 - **Agreement with precision-weighted DBSCAN.** With every emitter at the same

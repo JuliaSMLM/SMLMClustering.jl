@@ -217,6 +217,46 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test all(rising)
     end
 
+    @testset "Bayes boundary: nearly equal means, and an exact tangency" begin
+        bnd = SMLMClustering._gaussian_decision_boundary
+        # The rising root in 256-bit arithmetic, for reference.
+        function ref(m1, v1, w1, m2, v2, w2)
+            setprecision(BigFloat, 256) do
+                μ1, s1, a, μ2, s2, b = big.((m1, v1, w1, m2, v2, w2))
+                A = 1 / s1 - 1 / s2
+                B = -2 * (μ1 / s1 - μ2 / s2)
+                C = μ1^2 / s1 - μ2^2 / s2 + log(s1 / s2) - 2 * log(a / b)
+                Float64(A == 0 ? -C / B : (-B + sqrt(B^2 - 4A * C)) / (2A))
+            end
+        end
+        # A fit with nearly equal means at a tiny variance (the four-point case in the
+        # calibrate_regime_thresholds tests): subtracting the squared means returned 4.0,
+        # far from the boundary at 3.46044020013.
+        p = (3.4604402001386956, 1e-12, 0.49999999999999867, 3.460440200138697, 1e-12, 0.5000000000000013)
+        @test abs(bnd(p...) - ref(p...)) < 1e-12
+        # Equal variances and weights: the boundary is the midpoint, so it lies between
+        # the means, however close they are.
+        rng = Xoshiro(17)
+        between = Bool[]
+        for _ in 1:2000
+            m1 = 1 + 9 * rand(rng); m2 = m1 + rand(rng, 1:1000) * eps(m1)
+            v = 10.0^(-14 + 10 * rand(rng))
+            t = bnd(m1, v, 0.5, m2, v, 0.5)
+            push!(between, m1 <= t <= m2)
+        end
+        @test all(between)
+        # Equal means, the narrow component's weighted peak exactly equal to the broad
+        # one's: it touches the top at the mean only, so the broad component wins
+        # everywhere (-Inf) and the narrow one gets no regime. The squared-mean form
+        # turned the touch into a short crossing and gave it everything below the mean.
+        for μ in (0.5, 7.25)
+            @test bnd(μ, 1.0, 0.125, μ, 49.0, 0.875) == -Inf
+            f = (means = [μ, μ], vars = [1.0, 49.0], weights = [0.125, 0.875])
+            @test SMLMClustering._regime_thresholds(f) == [-Inf]
+        end
+        @test (@test_logs (:warn,) SMLMClustering._warn_empty_regimes([-Inf], 2)) == [1]
+    end
+
     @testset "regime thresholds: a component that never wins gets an empty regime" begin
         lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
         thr = SMLMClustering._regime_thresholds
@@ -354,34 +394,50 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
         thr = SMLMClustering._regime_thresholds
         # Brute force: each non-empty regime [t_{k-1}, t_k) holds a point where component k
-        # has the highest weighted density of all the components (ties count). The points
-        # are a fine grid plus one probe inside every regime, so a regime that lies off the
-        # grid is still checked.
-        function wins_in_own_regime(m, v, w, t)
-            K = length(m); te = [-Inf; t; Inf]
-            top(x) = maximum(j -> lwn(x, m[j], v[j], w[j]), 1:K)
-            grid = collect(range(minimum(m .- 12 .* sqrt.(v)), maximum(m .+ 12 .* sqrt.(v)); length = 20001))
-            gtop = map(top, grid)
-            return all(1:K) do k
+        # has the highest weighted density among the components `against` (all of them
+        # unless told otherwise). Component k wins at a point when every other one is
+        # below it by more than 1e-12, or is identical to it (equal everywhere); a touch
+        # at a single point, equal only to rounding, does not count. The points are a fine
+        # grid plus one probe inside every regime, so a regime off the grid is still checked.
+        function wins_in_own_regime(m, v, w, t; against = eachindex(m))
+            te = [-Inf; t; Inf]
+            same(j, k) = m[j] == m[k] && v[j] == v[k] && w[j] == w[k]
+            wins(k, l) = all(j -> l[j] < l[k] - 1e-12 || same(j, k), against)
+            ld(x) = [lwn(x, m[j], v[j], w[j]) for j in eachindex(m)]
+            grid = range(minimum(m .- 12 .* sqrt.(v)), maximum(m .+ 12 .* sqrt.(v)); length = 20001)
+            L = [ld(x) for x in grid]
+            return all(eachindex(m)) do k
                 a, b = te[k], te[k + 1]
                 a < b || return true                                   # empty regime
                 probe = isfinite(a) && isfinite(b) ? (a + b) / 2 :
                         isfinite(a) ? a + 1 + abs(a) : isfinite(b) ? b - 1 - abs(b) : 0.0
-                any(i -> a <= grid[i] < b && lwn(grid[i], m[k], v[k], w[k]) >= gtop[i], eachindex(grid)) ||
-                    lwn(probe, m[k], v[k], w[k]) >= top(probe)
+                any(i -> a <= grid[i] < b && wins(k, L[i]), eachindex(grid)) || wins(k, ld(probe))
             end
         end
         # The oracle itself: a regime entirely off the grid is still checked (component 1 is
-        # below component 2 everywhere, so a cut at -100 must fail), and a tie between
-        # identical components counts as winning.
+        # below component 2 everywhere, so a cut at -100 must fail), a tie between
+        # identical components counts as winning, and a single-point touch does not.
         mT, vT, wT = [0.0, 1.0], [0.01, 1.0], [0.001, 0.999]
         @test !wins_in_own_regime(mT, vT, wT, [-100.0])
         @test thr((means = mT, vars = vT, weights = wT)) == [-Inf]
         fI = (means = [1.0, 1.0], vars = [1.0, 1.0], weights = [0.5, 0.5])
         @test wins_in_own_regime(fI.means, fI.vars, fI.weights, thr(fI))
+        @test !wins_in_own_regime([0.0, 0.0], [1.0, 4.0], [1.0, 2.0], [1.0])
         # Touching the top at a single point is not winning: the narrow component equals
         # the broad one only at 0 and is below it everywhere else, so it gets no regime.
         @test thr((means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1.0, 2.0])) == [-Inf]
+        # Removal order. On the first pass components 3 and 5 both fail on their intervals;
+        # the lower-mean one, 3, is removed first, and with 3 gone component 5 wins its
+        # interval and is kept. Removing 5 first would make the last threshold Inf. The
+        # guarantee is stated against the components not removed (1, 2, 4, 5): the broad
+        # removed component 3 is higher than component 5 on all of regime 5, the interval
+        # approximation the docstring describes.
+        w5 = [5.0, 6.0, 5.0, 9.0, 1.0]; w5 ./= sum(w5)
+        f5 = (means = [-1.0, -1.0, 0.0, 2.0, 2.0], vars = [1.53, 0.43, 10.91, 0.34, 0.52], weights = w5)
+        t5 = thr(f5)
+        @test t5[2] == t5[3]
+        @test t5[4] ≈ 4.175696515855639 rtol = 1e-12
+        @test wins_in_own_regime(f5.means, f5.vars, f5.weights, t5; against = [1, 2, 4, 5])
         # 4 regimes, unequal variances: the neighbor-only walk gave component 3 the range
         # [-0.83, -0.21), where component 1 is highest everywhere; now its regime is empty.
         w4 = [0.342, 0.254, 0.099, 0.304]; w4 ./= sum(w4)
@@ -396,7 +452,9 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test t3[1] == -Inf
         @test -0.71 < t3[2] < -0.69
         @test wins_in_own_regime(f3.means, f3.vars, f3.weights, t3)
-        # Random unequal-variance mixtures at 3 to 5 regimes.
+        # Random unequal-variance mixtures at 3 to 5 regimes, compared with all the
+        # components: stronger than the guarantee (see the removal-order case above), and
+        # it holds for these mixtures.
         rng = Xoshiro(16)
         ok = Bool[]
         for K in 3:5, _ in 1:400
@@ -454,6 +512,18 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
             @test thr3 ≈ SMLMClustering._regime_thresholds(fit3) rtol = 1e-10
             @test length(thr3) == 2 && issorted(thr3)
         end
+    end
+
+    @testset "calibrate_regime_thresholds: two pairs whose densities differ in the 7th digit" begin
+        # Two pairs 0.1 µm and 0.10000001 µm apart: with density_k = 1 the pairs'
+        # log-densities differ by 2e-7, the fit puts its two means almost on top of each
+        # other at a tiny variance, and its boundary must still split the pairs. Before,
+        # the boundary came out at 4.0, above all four points.
+        smld = _make_2d_smld([(0.0, 0.0, 1), (0.1, 0.0, 1), (0.0, 2.0, 1), (0.10000001, 2.0, 1)])
+        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
+        lr = SMLMClustering._log_density_values(smld, :knn, 1)
+        @test length(thr) == 1
+        @test count(<(thr[1]), lr) == 2
     end
 
     @testset "cluster with infinite and repeated thresholds" begin

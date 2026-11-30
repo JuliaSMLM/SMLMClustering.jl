@@ -282,16 +282,17 @@ end
 # component wins everywhere and the boundary is where the upper regime starts:
 # −Inf if the upper component wins everywhere, +Inf if it never does. Only two
 # identical weighted components (no preference anywhere) give the shared mean.
+#
+# The quadratic is solved in d = x − μ1 (_centered_quadratic), and the boundary
+# is μ1 + d.
 # ----------------------------------------------------------------------------
 function _gaussian_decision_boundary(μ1::Float64, σ²1::Float64, w1::Float64,
                                       μ2::Float64, σ²2::Float64, w2::Float64)
-    A = 1.0 / σ²1 - 1.0 / σ²2
-    B = -2.0 * (μ1 / σ²1 - μ2 / σ²2)
-    C = μ1^2 / σ²1 - μ2^2 / σ²2 + log(σ²1 / σ²2) - 2 * log(w1 / w2)
+    A, B, C = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
     if A == 0
-        # Equal variances: 2g = Bx + C, rising for μ1 < μ2. With equal means too,
+        # Equal variances: 2g = Bd + C, rising for μ1 < μ2. With equal means too,
         # 2g = C everywhere: the heavier component wins everywhere.
-        B != 0 && return -C / B
+        B != 0 && return μ1 - C / B
         return C > 0 ? -Inf : C < 0 ? Inf : (μ1 + μ2) / 2
     end
     Δ = B^2 - 4.0 * A * C
@@ -302,27 +303,42 @@ function _gaussian_decision_boundary(μ1::Float64, σ²1::Float64, w1::Float64,
     s = sqrt(Δ)
     # The rising root (−B + s)/(2A); for B > 0 the same root as 2C/(−B − s),
     # which avoids cancellation when the variances are nearly equal.
-    return B > 0 ? 2.0 * C / (-B - s) : (-B + s) / (2.0 * A)
+    return μ1 + (B > 0 ? 2.0 * C / (-B - s) : (-B + s) / (2.0 * A))
+end
+
+# ----------------------------------------------------------------------------
+# The quadratic 2g = A x² + B x + C above, rewritten in d = x − μ1 with
+# δ = μ2 − μ1: 2g = A d² + (2δ/σ2²) d + (L − δ²/σ2²), where
+# L = log(σ1²/σ2²) − 2 log(w1/w2). The x form subtracts μ1²/σ1² from μ2²/σ2²,
+# which loses the boundary when the means are nearly equal and the variances
+# small, and turns an exact tangency into a short crossing; the d form uses δ
+# directly. Returns A and the B and C of the d form.
+# ----------------------------------------------------------------------------
+function _centered_quadratic(μ1::Float64, σ²1::Float64, w1::Float64,
+                             μ2::Float64, σ²2::Float64, w2::Float64)
+    δ = μ2 - μ1
+    A = 1.0 / σ²1 - 1.0 / σ²2
+    B = 2.0 * δ / σ²2
+    C = log(σ²1 / σ²2) - 2 * log(w1 / w2) - δ^2 / σ²2
+    return A, B, C
 end
 
 # ----------------------------------------------------------------------------
 # Every point where two weighted Gaussians have equal weighted log-density
-# (the real roots of A x² + B x + C above; none, one or two), in a
+# (the real roots of the quadratic above; none, one or two), in a
 # cancellation-free form. Used to split a line into pieces on which the order of
 # the weighted densities does not change.
 # ----------------------------------------------------------------------------
 function _gaussian_crossings(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
-    A = 1.0 / σ²1 - 1.0 / σ²2
-    B = -2.0 * (μ1 / σ²1 - μ2 / σ²2)
-    C = μ1^2 / σ²1 - μ2^2 / σ²2 + log(σ²1 / σ²2) - 2 * log(w1 / w2)
+    A, B, C = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
     if A == 0
-        return B != 0 ? [-C / B] : Float64[]
+        return B != 0 ? [μ1 - C / B] : Float64[]
     end
     Δ = B^2 - 4.0 * A * C
     Δ > 0 || return Float64[]
     q = -(B + copysign(sqrt(Δ), B)) / 2
-    return [q / A, C / q]
+    return [μ1 + q / A, μ1 + C / q]
 end
 
 # Whether component k has the highest weighted density among the components S
