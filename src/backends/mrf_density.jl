@@ -288,48 +288,55 @@ end
 # ----------------------------------------------------------------------------
 function _gaussian_decision_boundary(μ1::Float64, σ²1::Float64, w1::Float64,
                                       μ2::Float64, σ²2::Float64, w2::Float64)
-    A, B, C, Δ, c, L = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
-    if A == 0
+    return _boundary(_centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2))
+end
+
+# The rising root of a pair's centered quadratic Q (see _centered_quadratic).
+function _boundary(Q)
+    if Q.A == 0
         # Equal variances: 2g = Bt + C, rising for μ1 < μ2, with its root at the
         # midpoint shifted by the weights (exactly the midpoint for equal weights).
         # With equal means too, 2g = C everywhere: the heavier component wins
         # everywhere.
-        B != 0 && return _equal_variance_root(μ1, μ2, σ²1, L)
-        return C > 0 ? -Inf : C < 0 ? Inf : (μ1 + μ2) / 2
+        Q.B != 0 && return _equal_variance_root(Q)
+        return Q.C > 0 ? -Inf : Q.C < 0 ? Inf : (Q.μ1 + Q.μ2) / 2
     end
-    if Δ <= 0
+    if Q.Δ <= 0
         # No sign change: 2g has the sign of A everywhere (A > 0: upper wins).
-        return A > 0 ? -Inf : Inf
+        return Q.A > 0 ? -Inf : Inf
     end
-    s = sqrt(Δ)
+    s = sqrt(Q.Δ)
     # The rising root (−B + s)/(2A); for B > 0 the same root as 2C/(−B − s),
     # which avoids cancellation when the variances are nearly equal.
-    return c + (B > 0 ? 2.0 * C / (-B - s) : (-B + s) / (2.0 * A))
+    return Q.c + (Q.B > 0 ? 2.0 * Q.C / (-Q.B - s) : (-Q.B + s) / (2.0 * Q.A))
 end
 
 # The root of the equal-variance line 2g = (2δ/σ²)(x − μ1) + L − δ²/σ²:
 # (μ1 + μ2)/2 − L σ²/(2δ), exactly the midpoint when L = 0.
-_equal_variance_root(μ1::Float64, μ2::Float64, σ²::Float64, L::Float64) =
-    (μ1 + μ2) / 2 - L * σ² / (2 * (μ2 - μ1))
-
-# log(a/b) to full relative precision, also when a ≈ b (a − b is then exact).
-_log_ratio(a::Float64, b::Float64) = 0.5 < a / b < 2.0 ? log1p((a - b) / b) : log(a / b)
+_equal_variance_root(Q) = (Q.μ1 + Q.μ2) / 2 - Q.L / 2 * (Q.σ²1 / (Q.μ2 - Q.μ1))
 
 # L = log(σ1²/σ2²) − 2 log(w1/w2) = log(r), r = σ1² w2² / (σ2² w1²). Two separately
 # rounded logs carry an error of the size of the logs, larger than L when they
-# nearly cancel. So r − 1 = n/d is formed exactly in integers (Float64 values are
-# exact rationals): L is exactly 0 when r = 1, and for |r − 1| < 1/2 it is log1p
-# of n/d converted with integer arithmetic only (no BigFloat, whose precision is
-# a global setting). Otherwise |L| > log 1.5 and the two Float64 log ratios are
-# accurate to the last digits of L, with no overflow at extreme ratios.
+# nearly cancel. So r = N/D is formed exactly in integers (Float64 values are
+# exact rationals), and only integer arithmetic turns it into a Float64 (no
+# BigFloat, whose precision is a global setting): L is exactly 0 when r = 1; for
+# |r − 1| < 1/2 it is log1p of (N − D)/D; otherwise r = f·2^e with f in (1/2, 2)
+# and L = log f + e log 2, which cannot overflow. Either way L carries an error
+# of a few units in its last place.
 function _log_ratio_exact(σ²1::Float64, σ²2::Float64, w1::Float64, w2::Float64)
     q(x) = Rational{BigInt}(x)
     r = q(σ²1) * q(w2)^2 / (q(σ²2) * q(w1)^2)
-    n, d = numerator(r) - denominator(r), denominator(r)
+    N, D = numerator(r), denominator(r)
+    n = N - D
     n == 0 && return 0.0
-    2 * abs(n) < d || return _log_ratio(σ²1, σ²2) - 2 * _log_ratio(w1, w2)
-    k = ndigits(d; base = 2) - ndigits(n; base = 2) + 64      # quotient of 64+ bits
-    return log1p(ldexp(Float64((n << k) ÷ d), -k))
+    if 2 * abs(n) < D
+        k = ndigits(D; base = 2) - ndigits(n; base = 2) + 64     # quotient of 64+ bits
+        return log1p(ldexp(Float64((n << k) ÷ D), -k))
+    end
+    e = ndigits(N; base = 2) - ndigits(D; base = 2)              # 2^(e-1) < r < 2^(e+1)
+    s = 64 - e                                                   # r·2^s in (2^63, 2^65)
+    m = s >= 0 ? (N << s) ÷ D : N ÷ (D << -s)
+    return log(ldexp(Float64(m), -64)) + e * log(2.0)
 end
 
 # ----------------------------------------------------------------------------
@@ -340,7 +347,9 @@ end
 #   c = μ2:  2g = A t² + (2δ/σ1²) t + (L + δ²/σ1²)
 # and either way the discriminant is Δ = 4(δ²/(σ1²σ2²) − A L).
 # Every coefficient is built from differences of the inputs: A from σ2² − σ1²,
-# L from the exact ratio (_log_ratio_exact), Δ without subtracting B² from 4AC.
+# L from the exact ratio (_log_ratio_exact), Δ from the identity above, which
+# does not depend on the center (centered on the broader mean, B² − 4AC would
+# cancel two huge terms; centered on the narrower one it is about as accurate).
 # Squared means are never subtracted. So nearly equal means, variances or
 # weights keep their digits, and Δ cancels only as much as the pair is close to
 # tangent.
@@ -349,7 +358,8 @@ end
 # L = δ²/(σ1² σ2² A), a nonzero rational number, while L = log(r) with r
 # rational is irrational unless r = 1. At δ = 0 the pair touches exactly when
 # r = 1, where L is exactly 0. The variances come from the fit, floored at 1e-12,
-# so the coefficients stay finite. Returns (A, B, C, Δ, c, L).
+# so the coefficients stay finite. Returns a named tuple with A, B, C, Δ, c, L
+# and the pair's μ1, μ2 and σ²1.
 # ----------------------------------------------------------------------------
 function _centered_quadratic(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
@@ -357,18 +367,17 @@ function _centered_quadratic(μ1::Float64, σ²1::Float64, w1::Float64,
     A = (σ²2 - σ²1) / σ²1 / σ²2
     L = _log_ratio_exact(σ²1, σ²2, w1, w2)
     Δ = 4.0 * (δ^2 / σ²1 / σ²2 - A * L)
-    σ²2 < σ²1 && return A, 2.0 * δ / σ²1, L + δ^2 / σ²1, Δ, μ2, L
-    return A, 2.0 * δ / σ²2, L - δ^2 / σ²2, Δ, μ1, L
+    B, C, c = σ²2 < σ²1 ? (2.0 * δ / σ²1, L + δ^2 / σ²1, μ2) :
+                          (2.0 * δ / σ²2, L - δ^2 / σ²2, μ1)
+    return (A = A, B = B, C = C, Δ = Δ, c = c, L = L, μ1 = μ1, μ2 = μ2, σ²1 = σ²1)
 end
 
-# 2[log(w2 N2) − log(w1 N1)] at x, from the centered quadratic: positive where
-# component 2's weighted density is the higher, with no difference of two
+# 2[log(w2 N2) − log(w1 N1)] at x from the pair's centered quadratic: positive
+# where component 2's weighted density is the higher, with no difference of two
 # separately rounded log densities.
-function _log_odds2(μ1::Float64, σ²1::Float64, w1::Float64,
-                    μ2::Float64, σ²2::Float64, w2::Float64, x::Float64)
-    A, B, C, _, c, _ = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
-    t = x - c
-    return (A * t + B) * t + C
+function _log_odds2(Q, x::Float64)
+    t = x - Q.c
+    return (Q.A * t + Q.B) * t + Q.C
 end
 
 # ----------------------------------------------------------------------------
@@ -379,13 +388,16 @@ end
 # ----------------------------------------------------------------------------
 function _gaussian_crossings(μ1::Float64, σ²1::Float64, w1::Float64,
                              μ2::Float64, σ²2::Float64, w2::Float64)
-    A, B, C, Δ, c, L = _centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2)
-    if A == 0
-        return B != 0 ? [_equal_variance_root(μ1, μ2, σ²1, L)] : Float64[]
+    return _crossings(_centered_quadratic(μ1, σ²1, w1, μ2, σ²2, w2))
+end
+
+function _crossings(Q)
+    if Q.A == 0
+        return Q.B != 0 ? [_equal_variance_root(Q)] : Float64[]
     end
-    Δ > 0 || return Float64[]
-    q = -(B + copysign(sqrt(Δ), B)) / 2
-    return [c + q / A, c + C / q]
+    Q.Δ > 0 || return Float64[]
+    q = -(Q.B + copysign(sqrt(Q.Δ), Q.B)) / 2
+    return [Q.c + q / Q.A, Q.c + Q.C / q]
 end
 
 # Whether component k has the highest weighted density among the components S
@@ -393,12 +405,13 @@ end
 # at a single point does not count. Between consecutive pairwise crossings the
 # order of the weighted densities is fixed, so testing one point per piece is
 # exact for that; each pair is compared by the sign of its log-odds quadratic.
-function _wins_in(k::Int, lo::Float64, hi::Float64, S::Vector{Int}, μ, σ², w)
-    ahead(j, x) = j == k || _log_odds2(μ[j], σ²[j], w[j], μ[k], σ²[k], w[k], x) >= 0
+# Q[(i, j)] and X[(i, j)] (i < j) are the pair's quadratic and crossings.
+function _wins_in(k::Int, lo::Float64, hi::Float64, S::Vector{Int}, Q, X)
+    ahead(j, x) = j == k || (j < k ? _log_odds2(Q[(j, k)], x) >= 0 : _log_odds2(Q[(k, j)], x) <= 0)
     cuts = Float64[]
     for a in S, c in S
         a < c || continue
-        for r in _gaussian_crossings(μ[a], σ²[a], w[a], μ[c], σ²[c], w[c])
+        for r in X[(a, c)]
             lo < r < hi && push!(cuts, r)
         end
     end
@@ -446,11 +459,16 @@ end
 #    removed and the walk reruns, until none is removed (at most K passes; a
 #    lone component always passes).
 # Removed components get empty regimes; at either end through −Inf or +Inf.
+# Each pair's quadratic, boundary and crossings are computed once.
 # ----------------------------------------------------------------------------
 function _regime_thresholds(fit)
     μ, σ², w = fit.means, fit.vars, fit.weights
     K = length(μ)
-    b(i, j) = _gaussian_decision_boundary(μ[i], σ²[i], w[i], μ[j], σ²[j], w[j])
+    pairs = [(i, j) for i in 1:K for j in (i + 1):K]
+    Q = Dict((i, j) => _centered_quadratic(μ[i], σ²[i], w[i], μ[j], σ²[j], w[j]) for (i, j) in pairs)
+    X = Dict(p => _crossings(Q[p]) for p in pairs)
+    Bd = Dict(p => _boundary(Q[p]) for p in pairs)
+    b(i, j) = Bd[(i, j)]
     # Dominance is antisymmetric and transitive, so some component survives; the
     # guard covers rounding at a near-tangent pair.
     alive = [all(i -> b(i, j) != Inf, 1:(j - 1)) && all(k -> b(j, k) != -Inf, (j + 1):K)
@@ -461,7 +479,7 @@ function _regime_thresholds(fit)
         kept, bnd = _envelope_walk(S, b)
         lo = [-Inf; bnd]
         hi = [bnd; Inf]
-        loser = findfirst(a -> !_wins_in(kept[a], lo[a], hi[a], S, μ, σ², w), eachindex(kept))
+        loser = findfirst(a -> !_wins_in(kept[a], lo[a], hi[a], S, Q, X), eachindex(kept))
         if loser === nothing
             thresholds = Vector{Float64}(undef, K - 1)
             thresholds[1:(kept[1] - 1)] .= -Inf
@@ -483,7 +501,7 @@ function _log_density_values(smld::SMLMData.BasicSMLD,
         areas, _ = _voronoi_areas(smld.emitters)
         @inbounds for a in areas
             (isfinite(a) && a > 0) || continue
-            push!(log_rho, log(1.0 / a))
+            push!(log_rho, -log(a))
         end
     else  # :knn
         X = _coords_matrix(smld.emitters, false)
@@ -560,6 +578,10 @@ function calibrate_regime_gaussians(smld::SMLMData.BasicSMLD;
         error("calibrate_regime_gaussians: GMM fit failed on calibration data " *
               "(variance collapse, all-equal densities, or component starvation). " *
               "Try a different calibration ROI or fewer regimes.")
+    all(isfinite, fit.means) && all(isfinite, fit.vars) && all(isfinite, fit.weights) ||
+        error("calibrate_regime_gaussians: GMM fit returned non-finite parameters " *
+              "(means $(fit.means), vars $(fit.vars), weights $(fit.weights)). " *
+              "Check the calibration data for extreme densities.")
 
     return (means = collect(fit.means),
             vars = collect(fit.vars),
@@ -623,13 +645,18 @@ each regime is one interval of log-density, in that order.
 
 Precision: boundaries and comparisons are computed from differences of the
 fitted means and variances and from the exact ratio of the variances and
-weights, so nearly equal values keep their digits and each threshold is the
-fit's boundary to within a few rounding errors. An exact touch (possible only
-between two components with equal means, one narrower and lighter with the same
-weighted peak) is recognized exactly. Only a pair that comes within rounding
-error of touching, without touching, or a component that wins only on a stretch
-narrower than the spacing of floating-point values at the means, may be ranked
-either way.
+weights, so nearly equal values keep their digits. Each threshold is the exact
+boundary of a fit within a few rounding errors of the given one. Away from a
+touch that is within a few rounding errors of the given fit's own boundary;
+near a touch the boundary moves fast with the fit, and the threshold is as far
+off as one rounding error in the fit moves it (for a component that leads by
+4e-9 on a stretch 1e-5 wide, one unit in the last place of a weight moves the
+boundary by 9e-14).
+An exact touch (possible only between two components with equal means, one
+narrower and lighter with the same weighted peak) is recognized exactly. Only a
+pair that comes within rounding error of touching, without touching, or a
+component that wins only on a stretch narrower than the spacing of
+floating-point values at the means, may be ranked either way.
 
 So every non-empty regime contains a stretch where its component has the
 highest weighted density among the components not removed. A removed or dropped
@@ -1004,7 +1031,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
             @inbounds for j in 1:n
                 a = areas[j]
                 if isfinite(a) && a > 0
-                    log_rho[j] = log(1.0 / a)
+                    log_rho[j] = -log(a)
                     valid_mask[j] = true
                 else
                     log_rho[j] = NaN

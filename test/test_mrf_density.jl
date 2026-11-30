@@ -269,6 +269,14 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test sort(SMLMClustering._gaussian_crossings(p...)) ≈ [-35.06984139416161, 35.06984139416161] rtol = 1e-12
         p = (0.0, 1.0, 1e-150, 0.0, 1e-12, 1.0)
         @test bnd(p...) ≈ -2.6803107077629275e-5 rtol = 1e-12
+        # A variance ratio of 1e312 (beyond floatmax) with weights that bring r near 4,
+        # and a ratio near 1.5 whose two log ratios (about 37 each) nearly cancel.
+        p = (0.0, 1e300, 1.0, 0.0, 1e-12, 2e-156)
+        @test bnd(p...) ≈ ref(p...) rtol = 1e-12
+        p = (0.0, 1e4, 0.9999999876373333, 0.0, 1e-12, 1.2362666666666665e-8)
+        @test abs(bnd(p...) - ref(p...)) <= 4eps(abs(ref(p...)))
+        # Equal variances of 1e308: the weight shift L σ²/(2δ) must not overflow.
+        @test bnd(0.0, 1e308, 0.75, 2.0, 1e308, 0.25) ≈ 5.493061443340548e307 rtol = 1e-12
         # L near 0 must not depend on the global BigFloat precision.
         L = SMLMClustering._log_ratio_exact(1.0, 1.0 + 1e-9, 0.5, 0.5 + 1e-9)
         @test setprecision(() -> SMLMClustering._log_ratio_exact(1.0, 1.0 + 1e-9, 0.5, 0.5 + 1e-9), BigFloat, 2) == L
@@ -481,38 +489,44 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
     @testset "regime thresholds: every non-empty regime holds points its component wins" begin
         lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
         thr = SMLMClustering._regime_thresholds
-        # Brute force: each non-empty regime [t_{k-1}, t_k) holds a point where component k
-        # has the highest weighted density among the components `against` (all of them
-        # unless told otherwise). Component k wins at a point when every other one is
-        # below it or identical to it (equal everywhere). Each point is tried in Float64
-        # with a margin of 1e-12 and, failing that, in 256-bit arithmetic with a margin of
-        # 1e-60: a small real win counts, and a touch at a single point, equal up to
-        # rounding, does not. The points are a fine grid, one probe inside every regime
-        # (so a regime off the grid is still checked), and every component mean inside
-        # the regime (so a very narrow component's win between grid points is seen).
+        # Exact brute force in 512-bit arithmetic: each non-empty regime [t_{k-1}, t_k)
+        # holds a stretch where component k has the highest weighted density among the
+        # components `against` (all of them unless told otherwise). Between consecutive
+        # pairwise crossings, computed here in 512 bits, the order of the components is
+        # fixed, so one point per piece decides. Component k wins at a point when every
+        # other one is below it by more than 1e-60 (far above 512-bit rounding, so a touch
+        # equal up to rounding does not count) or identical to it.
         function wins_in_own_regime(m, v, w, t; against = eachindex(m))
-            te = [-Inf; t; Inf]
-            same(j, k) = m[j] == m[k] && v[j] == v[k] && w[j] == w[k]
-            wins(k, l, tol) = all(j -> l[j] < l[k] - tol || same(j, k), against)
-            ld(x) = [lwn(x, m[j], v[j], w[j]) for j in eachindex(m)]
-            ldbig(x) = setprecision(BigFloat, 256) do
-                [lwn(big(x), big(m[j]), big(v[j]), big(w[j])) for j in eachindex(m)]
-            end
-            grid = range(minimum(m .- 12 .* sqrt.(v)), maximum(m .+ 12 .* sqrt.(v)); length = 20001)
-            L = [ld(x) for x in grid]
-            return all(eachindex(m)) do k
-                a, b = te[k], te[k + 1]
-                a < b || return true                                   # empty regime
-                probe = isfinite(a) && isfinite(b) ? (a + b) / 2 :
-                        isfinite(a) ? a + 1 + abs(a) : isfinite(b) ? b - 1 - abs(b) : 0.0
-                inside = [i for i in eachindex(grid) if a <= grid[i] < b]
-                probes = [probe; [m[j] for j in eachindex(m) if a <= m[j] < b]]
-                any(i -> wins(k, L[i], 1e-12), inside) || any(x -> wins(k, ld(x), 1e-12), probes) ||
-                    any(i -> wins(k, ldbig(grid[i]), big(1e-60)), inside) ||
-                    any(x -> wins(k, ldbig(x), big(1e-60)), probes)
+            setprecision(BigFloat, 512) do
+                te = big.([-Inf; t; Inf])
+                same(j, k) = m[j] == m[k] && v[j] == v[k] && w[j] == w[k]
+                lw(j, x) = lwn(x, big(m[j]), big(v[j]), big(w[j]))
+                function roots(i, j)
+                    μ1, s1, a, μ2, s2, b = big.((m[i], v[i], w[i], m[j], v[j], w[j]))
+                    A = 1 / s1 - 1 / s2
+                    B = -2 * (μ1 / s1 - μ2 / s2)
+                    C = μ1^2 / s1 - μ2^2 / s2 + log(s1 / s2) - 2 * log(a / b)
+                    A == 0 && return B == 0 ? BigFloat[] : [-C / B]
+                    D = B^2 - 4A * C
+                    D > 0 ? [(-B - sqrt(D)) / (2A), (-B + sqrt(D)) / (2A)] : BigFloat[]
+                end
+                cuts = sort!(reduce(vcat, [roots(i, j) for i in eachindex(m) for j in eachindex(m) if i < j];
+                                    init = BigFloat[]))
+                all(eachindex(m)) do k
+                    a, b = te[k], te[k + 1]
+                    a < b || return true                               # empty regime
+                    e = [a; filter(c -> a < c < b, cuts); b]
+                    any(1:(length(e) - 1)) do i
+                        lo, hi = e[i], e[i + 1]
+                        x = isfinite(lo) && isfinite(hi) ? (lo + hi) / 2 :
+                            isfinite(lo) ? lo + 1 + abs(lo) : isfinite(hi) ? hi - 1 - abs(hi) : big(0)
+                        lk = lw(k, x)
+                        all(j -> lw(j, x) < lk - big(1e-60) || same(j, k), against)
+                    end
+                end
             end
         end
-        # The oracle itself: a regime entirely off the grid is still checked (component 1 is
+        # The oracle itself: a regime far from the means is still checked (component 1 is
         # below component 2 everywhere, so a cut at -100 must fail), a tie between
         # identical components counts as winning, a single-point touch does not, and a
         # narrow component ahead by 5e-13 at 0 (and on a short stretch around it) does.
@@ -527,10 +541,21 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         tS = thr(fS)
         @test only(tS) > 0
         @test wins_in_own_regime(fS.means, fS.vars, fS.weights, tS)
-        # A component of variance 1e-12 wins only within 5.4e-6 of its mean, between grid
-        # points; the probe at its mean sees it.
+        # A component of variance 1e-12 wins only within 5.4e-6 of its mean.
         fN = (means = [0.0, 1.0], vars = [1e-12, 1.0], weights = [0.5, 0.5])
         @test wins_in_own_regime(fN.means, fN.vars, fN.weights, thr(fN))
+        # The exported calibration at five regimes on eight hand-placed pairs: component 2
+        # leads by at most 4e-9 on a stretch 1.2e-5 wide; its regime is kept and the
+        # second threshold is the fit's 512-bit boundary, -0.037681622778413096, to the
+        # accuracy the fit's own last digits allow (one ulp of a weight moves it 9e-14).
+        r = [0.5166801710922055, 0.3424192850358469, 0.7616833234036463, 0.5832507982506917,
+             0.34568419999805183, 0.5665954355356448, 0.4390828660759951, 0.26959845068134936]
+        smld = _make_2d_smld(vcat([[(0.0, 100.0i, 1), (r[i], 100.0i, 1)] for i in 1:8]...))
+        fit5 = calibrate_regime_gaussians(smld; n_regimes = 5, density_k = 1)
+        t5c = calibrate_regime_thresholds(smld; n_regimes = 5, density_k = 1)
+        @test t5c == thr(fit5)
+        @test wins_in_own_regime(fit5.means, fit5.vars, fit5.weights, t5c)
+        @test abs(t5c[2] - -0.037681622778413096) < 1e-13
         # Touching the top at a single point is not winning: the narrow component equals
         # the broad one only at 0 and is below it everywhere else, so it gets no regime.
         @test thr((means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1.0, 2.0])) == [-Inf]
@@ -651,6 +676,12 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
         @test fit.vars[1] == fit.vars[2] && fit.weights[1] == fit.weights[2]
         @test thr[1] == (fit.means[1] + fit.means[2]) / 2
+        # Voronoi cells as small as 1e-309 µm²: the log density is -log(area), not
+        # log(1/area), which overflowed to Inf and left the fit NaN.
+        smld = _make_2d_smld([(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1e-308, 1), (1.0, 1e-308, 1), (2.0, 1.0, 1)])
+        lr = SMLMClustering._log_density_values(smld, :voronoi, 20)
+        @test all(isfinite, lr)
+        @test isfinite(only(calibrate_regime_thresholds(smld; n_regimes = 2, density_estimator = :voronoi)))
     end
 
     @testset "cluster with infinite and repeated thresholds" begin
