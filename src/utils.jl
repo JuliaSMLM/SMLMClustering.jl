@@ -49,7 +49,7 @@ end
 _coords_ok(v) = isempty(v) || (all(isfinite, v) && _halfrange_ok(v))
 _coords_error() = ArgumentError(
     "coordinates must be finite and at most 1e150 from the middle of their range on " *
-    "each axis; remove localizations with a NaN or Inf coordinate first.")
+    "each axis; remove localizations with a NaN, Inf or far-outlying coordinate first.")
 function _check_coords(X::AbstractMatrix{Float64})
     all(k -> _coords_ok(view(X, k, :)), axes(X, 1)) || throw(_coords_error())
     return X

@@ -92,8 +92,10 @@ function _footprint_fill(xs::Vector{Float64}, ys::Vector{Float64},
     y0, y1 = _raster_bounds(ys, fov[3], fov[4])
     nx = max(1, ceil(Int, (x1 - x0) / bin) + 1)
     ny = max(1, ceil(Int, (y1 - y0) / bin) + 1)
-    bx(x) = clamp(floor(Int, (x - x0) / bin) + 1, 1, nx)
-    by(y) = clamp(floor(Int, (y - y0) / bin) + 1, 1, ny)
+    # Clamp before converting to Int: a point far outside the field of view has a bin
+    # number beyond Int's range.
+    bx(x) = Int(clamp(floor((x - x0) / bin) + 1, 1, nx))
+    by(y) = Int(clamp(floor((y - y0) / bin) + 1, 1, ny))
     occ = falses(nx, ny)
     @inbounds for i in eachindex(xs)
         cell_mask[i] && (occ[bx(xs[i]), by(ys[i])] = true)

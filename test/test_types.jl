@@ -147,6 +147,13 @@ struct _DummyClusterCfg <: AbstractClusterConfig end
                                     HopkinsConfig(use_3d = true, seed = 3))[2].statistic
         p3[7] = (p3[7][1], p3[7][2], 0.0)
         @test isfinite(h3(1.0)) && h3(2.0^365) == h3(1.0)
+        # A point inside the rule but far outside the field of view is classed, not an
+        # error (its raster bin number used to overflow Int).
+        rngd = Random.Xoshiro(2)
+        disk = [(r = 3sqrt(rand(rngd)); t = 2pi * rand(rngd); (5 + r * cos(t), 5 + r * sin(t)))
+                for _ in 1:2500]
+        xd = first.(disk); yd = last.(disk); xd[1] = 1e20
+        @test classify_emitters(xd, yd, KdeValleyConfig(); fov_um = (0.0, 10.0, 0.0, 10.0)).class[1] == :outside
         # The private HDBSCAN core still takes a matrix view.
         Xv = [0.0 0.1 1.0 1.1; 0.0 0.1 1.0 1.1]
         @test length(SMLMClustering._hdbscan_core(view(Xv, :, :); min_points = 2, min_cluster_size = 2,

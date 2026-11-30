@@ -108,7 +108,9 @@ Reading the value:
 | $\to 1.0$ | strong clustering tendency |
 | $\to 0.0$ | regular / lattice-like (anti-clustering, even spacing) |
 
-**Edge cases** return `NaN` for the affected group rather than erroring:
+**Edge cases** return `NaN` for the affected group rather than erroring (a group
+whose coordinates break the package's coordinate rule, NaN, Inf or more than 1e150
+from the middle of their range, raises `ArgumentError` instead, whatever its size):
 
 - an **empty group** (no emitters in that dataset),
 - **`n_samples > n_points`** for the group (or fewer than 2 points),
