@@ -154,30 +154,33 @@ _has_coincident(pts) =
 # long thin hull it took seconds. Exactly coincident points are rejected by the
 # callers.
 #
-# Coordinates must be finite and at most 1e150 (squares stay finite), and each
-# scaled coordinate either zero or at least 2^-200 of the span (the triangulation's
-# predicates multiply four of them); anything else raises ArgumentError.
+# Coordinates must be finite and at most 1e150 from the group's center (squares stay
+# finite), and each nonzero coordinate at least 2^-200 of the span once scaled (the
+# triangulation's predicates multiply four of them); anything else raises
+# ArgumentError. Zeros are made +0.0, so the sign of a zero changes nothing.
 #
 # Limit: the cut points are rounded at the scale of the hull, so a cell w wide in a
-# group of span L carries a relative area error of up to about 1e-16·L/w: at most
-# 1e-9 for a cell 1 nm wide in a field 1 cm across, and only cells far thinner than
-# any real spacing of localizations come out wrong. The cost is O(n·h) for h hull
-# corners: every cell starts from the hull.
+# group of span L carries a relative area error of about 1e-16·L/w, up to a few
+# times that: a few parts in 1e9 for a cell 1 nm wide in a field 1 cm across, and
+# only cells far thinner than any real spacing of localizations come out wrong. The
+# cost is O(n·h) for h hull corners: every cell starts from the hull.
 function _voronoi_cell_areas(pts::AbstractVector)
     DT = DelaunayTriangulation
     xs = [Float64(p[1]) for p in pts]; ys = [Float64(p[2]) for p in pts]
     cx = _exact_shift(xs); cy = _exact_shift(ys)
     local_pts = [(x - cx, y - cy) for (x, y) in zip(xs, ys)]
     range_error() = ArgumentError(
-        "Voronoi cells: coordinates must be finite, at most 1e150 in size, and either " *
-        "zero or not smaller than 2^-200 of the group's span.")
+        "Voronoi cells: coordinates must be finite, at most 1e150 from the group's " *
+        "center, and either zero or not smaller than 2^-200 of the group's span.")
     inrange(v) = isfinite(v) && abs(v) <= 1e150
     all(p -> inrange(p[1]) && inrange(p[2]), local_pts) || throw(range_error())
     xlo, xhi = extrema(first, local_pts); ylo, yhi = extrema(last, local_pts)
     s = 2.0^(-exponent(max(xhi - xlo, yhi - ylo)))
-    Q = [(x * s, y * s) for (x, y) in local_pts]                     # span in [1, 2)
-    small_ok(q) = q == 0 || abs(q) >= 2.0^-200
-    (isfinite(s) && all(q -> small_ok(q[1]) && small_ok(q[2]), Q)) || throw(range_error())
+    Q = [(x * s + 0.0, y * s + 0.0) for (x, y) in local_pts]   # span in [1, 2); -0.0 -> 0.0
+    small_ok(v, q) = v == 0 || abs(q) >= 2.0^-200                # a nonzero v must not vanish
+    (isfinite(s) && all(m -> small_ok(local_pts[m][1], Q[m][1]) &&
+                             small_ok(local_pts[m][2], Q[m][2]), eachindex(Q))) ||
+        throw(range_error())
     rng = Random.Xoshiro(0)
     order = _wide_start_order(Q, rng)
     abs(AdaptivePredicates.orient2(Q[order[1]], Q[order[2]], Q[order[3]])) / 2 <= 2 * sqrt(eps()) &&
@@ -195,17 +198,22 @@ function _voronoi_cell_areas(pts::AbstractVector)
     return (areas, tri)
 end
 
-# An insertion order for DelaunayTriangulation that starts from a wide triangle: the
-# lowest point (smallest x, then y), the point farthest from it, and the point
-# farthest from the line through those two (largest |orient2|); the rest follow in a
-# pseudo-random order from `rng`. DelaunayTriangulation builds its first triangle
-# from the first three points; from a nearly flat one, its rounded representative
-# point can fall outside (see _voronoi_cell_areas).
+# An insertion order for DelaunayTriangulation that starts from a wide triangle: a
+# base from two farthest-point passes (the point farthest from the lowest point,
+# then the point farthest from that one), and the point farthest from the base's
+# line (largest |orient2|); the rest follow in a pseudo-random order from `rng`.
+# Ties go to the smaller point (x, then y), so the three depend only on the set of
+# points, not on their order. DelaunayTriangulation builds its first triangle from
+# the first three points; from a nearly flat one, its rounded representative point
+# can fall outside (see _voronoi_cell_areas).
 function _wide_start_order(P::Vector{NTuple{2,Float64}}, rng)
     n = length(P)
-    i = argmin(m -> P[m], 1:n)
-    j = argmax(m -> (P[m][1] - P[i][1])^2 + (P[m][2] - P[i][2])^2, 1:n)
-    k = argmax(m -> abs(AdaptivePredicates.orient2(P[i], P[j], P[m])), 1:n)
+    d2(a, b) = (a[1] - b[1])^2 + (a[2] - b[2])^2
+    farthest(f) = argmax(m -> (f(P[m]), -P[m][1], -P[m][2]), 1:n)
+    i0 = argmin(m -> P[m], 1:n)
+    j = farthest(v -> d2(v, P[i0]))
+    i = farthest(v -> d2(v, P[j]))
+    k = farthest(v -> abs(AdaptivePredicates.orient2(P[i], P[j], v)))
     return [i; j; k; [m for m in Random.randperm(rng, n) if m != i && m != j && m != k]]
 end
 

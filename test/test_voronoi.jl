@@ -212,6 +212,15 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test_throws ArgumentError areas([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1e-320, 0.5)])
         d = 2.0^-280
         @test_throws ArgumentError areas([(1.0, 0.0), (0.0, 1.0), (d, 0.0), (-2d, d), (0.0, 2d), (2d, -2d)])
+        # A nonzero coordinate that scaling would flush to zero is out of range too.
+        @test_throws ArgumentError areas([(0.0, 0.0), (nextfloat(0.0), 0.0), (2.0, 0.0), (0.0, 2.0)])
+        # The sign of a zero and the order of the points change nothing: the start
+        # triangle, and with it the near-line decision, depend only on the point set.
+        pz(z) = [(0.0, 0.0), (z, 4096.0), (0.0, 8192.0), (3 / 4096, 4096 + 1 / 256)]
+        @test areas(pz(-0.0)) == areas(pz(0.0))
+        @test relerr(pz(0.0)) < 1e-12
+        q = pz(0.0)
+        @test areas(q[[3, 1, 4, 2]]) == areas(q)[[3, 1, 4, 2]]
         # Points on hull edges are dropped from the polygon that is cut; the cells stay.
         @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
               [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
