@@ -29,7 +29,8 @@ info           = classify_emitters(x_um, y_um, cfg::AbstractEdgeClassifyConfig; 
   subsets emitters; only the *geometry* — safe under subsetting — is mirrored.)
 - **Coordinate form** (computational core): returns the `info` directly.
   `fov_um = (xmin, xmax, ymin, ymax)` in µm: four finite reals of one type, such as four
-  `Float64`.
+  `Float64`; they are converted to `Float64`, and each pair must stay strictly ordered
+  after that conversion.
 
 ## Concept
 
@@ -155,8 +156,8 @@ dataset.)
 
 **3 — Fill the footprint.** The kept points are rasterized onto a grid (`footprint_bin_um`,
 0.2 µm, finite and positive) spanning the localizations, clamped to the field of view widened
-by one field width on each side; a grid of more than 2^26 bins (localizations spread over
-about 1.6 mm at 0.2 µm) is refused with an `ArgumentError`. A bin is marked occupied if any
+by one field width on each side; a grid of more than 2^26 bins (localizations spread over a
+square about 1.6 mm on a side at 0.2 µm) is refused with an `ArgumentError`. A bin is marked occupied if any
 kept point falls in it. Single-molecule blinking
 leaves gaps and empty pockets inside this occupancy map that are not really background, so
 they are recovered geometrically. The occupied bins are first **dilated** by
