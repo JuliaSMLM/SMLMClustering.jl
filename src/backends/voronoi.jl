@@ -54,7 +54,13 @@ localizations.
     Groups with fewer than 3 points are tagged all-noise (a tessellation
     requires at least 3 non-collinear points). Groups containing exact-duplicate
     (x,y) coordinate pairs raise `ArgumentError`; deduplicate input
-    localizations before calling `cluster`.
+    localizations before calling `cluster`. Coordinates are converted to
+    `Float64` first, and every check here applies to the converted values. A
+    group of 3 or more points also raises `ArgumentError` when its points lie on
+    a straight line, or closer to one than about 1e-8 to 1e-7 of their span, or
+    when its coordinates are not finite, lie more than 1e150 from the middle of
+    the group's range on either axis, or are nonzero but smaller than about
+    2^-200 of the group's span.
 
 # Example
 ```julia
@@ -106,20 +112,19 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::VoronoiConfig)
 
         sub = view(smld.emitters, idxs)
         pts = [(sub[j].x, sub[j].y) for j in 1:n]  # μm
+        # Coordinates first (finite, in range), so (NaN, NaN) twice is not called a
+        # duplicate.
+        _check_coords((Float64(p[1]) for p in pts), (Float64(p[2]) for p in pts))
 
-        # Exact-coincident generators cause get_area to raise KeyError.
-        length(unique(pts)) == n ||
+        # Exactly coincident generators have no Voronoi cell between them.
+        _has_coincident(pts) &&
             throw(ArgumentError(
                 "VoronoiConfig: group of $n points contains duplicate (x,y) " *
                 "coordinates; deduplicate input localizations before calling cluster()."))
 
-        tri = DelaunayTriangulation.triangulate(pts)
-        vor = DelaunayTriangulation.voronoi(tri; clip = true)
-
-        areas = Vector{Float64}(undef, n)
-        @inbounds for j in 1:n
-            areas[j] = DelaunayTriangulation.get_area(vor, j)
-        end
+        # Cell areas clipped to the convex hull, each computed directly
+        # (_voronoi_cell_areas); `tri` serves the adjacency below.
+        areas, tri = _voronoi_cell_areas(pts)
 
         # Dense ⇔ cell area < mean_area / density_factor.
         mean_area = sum(areas) / n

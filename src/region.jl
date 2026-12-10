@@ -32,16 +32,42 @@ ordered largest-first, so `mask[1]` is the dominant cell.
 """
 const MultiCellMask = Vector{CellPolygon}
 
-# Shoelace area magnitude of a ring.
+# Shoelace area magnitude of a ring (see _shoelace).
 function _ring_area(ring::AbstractVector{NTuple{2,Float64}})
-    n = length(ring)
-    n < 3 && return 0.0
-    s = 0.0
-    @inbounds for i in 1:n
-        j = i == n ? 1 : i + 1
-        s += ring[i][1] * ring[j][2] - ring[j][1] * ring[i][2]
-    end
-    return abs(s) / 2
+    return abs(_shoelace(ring))
+end
+
+# True when every vertex of the finite ring lies on one line, decided exactly, so a
+# degenerate ring is recognized whatever its rounded area comes out as. The line is
+# taken through the first vertex and the vertex farthest from it (largest coordinate
+# difference, no squares to underflow); any second point on the line decides.
+function _collinear(ring::AbstractVector{NTuple{2,Float64}})
+    a = ring[1]
+    b = argmax(v -> max(abs(v[1] - a[1]), abs(v[2] - a[2])), ring)
+    b == a && return true                                   # every vertex the same
+    return all(v -> _orient_is_zero(a, b, v), ring)
+end
+
+# Whether orient2(a, b, c) is exactly zero, for any finite coordinates.
+# AdaptivePredicates.orient2 is exact unless its products overflow or underflow:
+# - a finite result of magnitude at least 2^-900 cannot come from those, so it
+#   decides (nonzero);
+# - a zero is exact when every coordinate and every coordinate difference it uses is
+#   zero or between 2^-400 and 2^500, since then its products and their error terms
+#   stay between about 2^-904 and 2^1000 and are multiples of 2^-1008, far above the
+#   subnormal step 2^-1074, so nothing overflows or is rounded away (localization
+#   coordinates always qualify);
+# - anything else (a tiny or non-finite result, or a zero at extreme range) is
+#   decided in exact rational arithmetic.
+function _orient_is_zero(a::NTuple{2,Float64}, b::NTuple{2,Float64}, c::NTuple{2,Float64})
+    (c == a || c == b) && return true
+    o = AdaptivePredicates.orient2(a, b, c)
+    isfinite(o) && abs(o) >= 2.0^-900 && return false
+    safe(v) = v == 0 || 2.0^-400 <= abs(v) <= 2.0^500
+    o == 0 && all(safe, (a[1], a[2], b[1], b[2], c[1], c[2],
+                         a[1] - c[1], a[2] - c[2], b[1] - c[1], b[2] - c[2])) && return true
+    R(x) = Rational{BigInt}(x)
+    return (R(b[1]) - R(a[1])) * (R(c[2]) - R(a[2])) == (R(b[2]) - R(a[2])) * (R(c[1]) - R(a[1]))
 end
 
 # Split a closed vertex ring into SIMPLE sub-rings at any repeated vertex (a
@@ -111,12 +137,12 @@ function build_mask(loops::AbstractVector; keep_internal::Bool = false,
     for L in loops
         for s in _split_simple(L)
             # Public-API guards (the internal pipeline never emits these): reject
-            # non-finite coordinates, and drop degenerate rings (< 3 vertices or zero
-            # signed area) that cannot bound a cell.
+            # non-finite coordinates, and drop degenerate rings (< 3 vertices, all on
+            # one line, or zero signed area) that cannot bound a cell.
             length(s) >= 3 || continue
             all(p -> isfinite(p[1]) && isfinite(p[2]), s) ||
                 throw(ArgumentError("build_mask: ring has non-finite coordinates"))
-            abs(_ring_area(s)) > 0 || continue
+            (abs(_ring_area(s)) > 0 && !_collinear(s)) || continue
             push!(simple, s)
         end
     end

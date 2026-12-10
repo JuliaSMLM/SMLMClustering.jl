@@ -3,8 +3,7 @@ using SMLMData
 using Test
 using Random
 using Statistics
-
-# Reuses `_make_2d_smld` and `_blob` from test_dbscan.jl.
+include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
 
 @testset "MRFDensityCluster backend" begin
 
@@ -153,6 +152,464 @@ using Statistics
         @test labels_soft == [2, 2, 2]
     end
 
+    @testset "Bayes boundary: weighted densities equal at the threshold" begin
+        lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
+        bnd = SMLMClustering._gaussian_decision_boundary
+        # Hand case: means 0 and 3, variances 1 and 0.25, equal weights. The root of
+        # -3x² + 24x - 36 + log 4 = 0 in [0, 3] is 1.8877 (the old sign gave 2.119).
+        t = bnd(0.0, 1.0, 0.5, 3.0, 0.25, 0.5)
+        @test t ≈ (24 - sqrt(576 - 12 * (36 - log(4)))) / 6 atol = 1e-12
+        @test lwn(t, 0.0, 1.0, 0.5) ≈ lwn(t, 3.0, 0.25, 0.5) atol = 1e-10
+        # Swapped variances mirror it about 1.5.
+        @test bnd(0.0, 0.25, 0.5, 3.0, 1.0, 0.5) ≈ 3.0 - t atol = 1e-12
+        # Random two-component fits: wherever the weighted densities cross between
+        # the means, the returned threshold is that crossing (posterior 0.5).
+        rng = Xoshiro(11)
+        errs = Float64[]; in_range = Bool[]
+        for _ in 1:500
+            m1 = 4 * rand(rng); m2 = m1 + 0.5 + 3 * rand(rng)
+            v1 = 0.05 + 2 * rand(rng); v2 = 0.05 + 2 * rand(rng)
+            w1 = 0.1 + 0.8 * rand(rng); w2 = 1 - w1
+            f = x -> lwn(x, m1, v1, w1) - lwn(x, m2, v2, w2)
+            f(m1) > 0 && f(m2) < 0 || continue             # one crossing lies in [m1, m2]
+            x = bnd(m1, v1, w1, m2, v2, w2)
+            push!(in_range, m1 <= x <= m2)
+            push!(errs, abs(f(x)))
+        end
+        @test length(errs) > 300
+        @test all(in_range)
+        @test maximum(errs) < 1e-8
+    end
+
+    @testset "Bayes boundary outside the two means" begin
+        lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
+        bnd = SMLMClustering._gaussian_decision_boundary
+        # Means 0 and 3, variances 1 and 0.25, the narrow upper component 400 times
+        # lighter: it wins only on [3.32, 4.68], beyond its own mean, so the boundary is
+        # 3.32, where it overtakes. The released code returned the midpoint 1.5.
+        w1, w2 = 400 / 401, 1 / 401
+        C = -36 + log(4) - 2 * log(w1 / w2)
+        t = bnd(0.0, 1.0, w1, 3.0, 0.25, w2)
+        @test t ≈ (24 - sqrt(576 + 12 * C)) / 6 atol = 1e-12
+        @test t > 3.0
+        @test lwn(t, 0.0, 1.0, w1) ≈ lwn(t, 3.0, 0.25, w2) atol = 1e-10
+        # Mirror: a narrow, light lower component; the boundary falls below the lower mean.
+        @test bnd(0.0, 0.25, w2, 3.0, 1.0, w1) ≈ 3.0 - t atol = 1e-12
+        # Random fits, those with the crossing outside the means included: wherever the
+        # weighted densities cross, the threshold is the crossing where the upper component
+        # overtakes the lower one.
+        rng = Xoshiro(12)
+        errs = Float64[]; rising = Bool[]; n_outside = 0
+        for _ in 1:2000
+            m1 = 4 * rand(rng); m2 = m1 + 0.5 + 3 * rand(rng)
+            v1 = 0.05 + 2 * rand(rng); v2 = 0.05 + 2 * rand(rng)
+            a = 0.02 + 0.96 * rand(rng); b = 1 - a
+            f = x -> lwn(x, m1, v1, a) - lwn(x, m2, v2, b)       # > 0: the lower one wins
+            xs = range(m1 - 30, m2 + 30; length = 20001)
+            (any(x -> f(x) > 0, xs) && any(x -> f(x) < 0, xs)) || continue
+            n_outside += (f(m1) > 0) == (f(m2) > 0)
+            x = bnd(m1, v1, a, m2, v2, b)
+            push!(errs, abs(f(x)))
+            push!(rising, f(x - 1e-6) > f(x + 1e-6))
+        end
+        @test n_outside > 100
+        @test maximum(errs) < 1e-8
+        @test all(rising)
+    end
+
+    @testset "Bayes boundary: nearly equal inputs, near and exact tangency" begin
+        bnd = SMLMClustering._gaussian_decision_boundary
+        # The rising root in 256-bit arithmetic, for reference.
+        function ref(m1, v1, w1, m2, v2, w2)
+            setprecision(BigFloat, 256) do
+                μ1, s1, a, μ2, s2, b = big.((m1, v1, w1, m2, v2, w2))
+                A = 1 / s1 - 1 / s2
+                B = -2 * (μ1 / s1 - μ2 / s2)
+                C = μ1^2 / s1 - μ2^2 / s2 + log(s1 / s2) - 2 * log(a / b)
+                Float64(A == 0 ? -C / B : (-B + sqrt(B^2 - 4A * C)) / (2A))
+            end
+        end
+        # A fit with nearly equal means at a tiny variance (the four-point case in the
+        # calibrate_regime_thresholds tests): subtracting the squared means returned 4.0,
+        # far from the boundary at 3.46044020013.
+        p = (3.4604402001386956, 1e-12, 0.49999999999999867, 3.460440200138697, 1e-12, 0.5000000000000013)
+        @test abs(bnd(p...) - ref(p...)) < 1e-12
+        # A very narrow, light upper component that wins only within 6e-9 of its mean:
+        # B² and 4AC are both near 4e24 and agree to 1e-16, so subtracting them lost the
+        # two crossings; the discriminant is formed without that subtraction.
+        p = (-1.0, 1.0, 1 - 6.0654e-7, 0.0, 1e-12, 6.0654e-7)
+        @test bnd(p...) ≈ ref(p...) rtol = 1e-9
+        @test length(SMLMClustering._gaussian_crossings(p...)) == 2
+        # Variances one ulp apart (their reciprocals round to the same number) and
+        # weights one ulp apart (their ratio rounds before the log).
+        p = (0.0, 7.0, 0.5, 0.0, nextfloat(7.0), 0.5)
+        @test bnd(p...) ≈ ref(p...) rtol = 1e-12
+        p = (0.0, 1.0, 0.5, eps(1.0), 1.0, prevfloat(0.5))
+        @test abs(bnd(p...) - ref(p...)) <= 4eps(0.5)
+        # Equal variances and weights: the boundary is exactly the midpoint, however
+        # close the means are and however far apart.
+        rng = Xoshiro(17)
+        midpoint = Bool[]
+        for _ in 1:2000
+            m1 = 1 + 9 * rand(rng)
+            m2 = m1 + (rand(rng) < 0.5 ? rand(rng, 1:1000) * eps(m1) : 3 * rand(rng))
+            v = 10.0^(-14 + 10 * rand(rng))
+            push!(midpoint, bnd(m1, v, 0.5, m2, v, 0.5) == (m1 + m2) / 2)
+        end
+        @test all(midpoint)
+        # Two log ratios near 32 that cancel: the broad component leads the narrow one by
+        # at least 2.2e-15 everywhere, less than the rounding error of either log, so the
+        # ratio is taken exactly; the narrow component gets no regime.
+        f = (means = [0.0, eps(1.0)], vars = [1e-12, 100.0], weights = [9.999999000000078e-8, 0.99999990000001])
+        @test SMLMClustering._regime_thresholds(f) == [-Inf]
+        # A variance-and-weight ratio beyond floatmax (weight 1e-200) with a finite log:
+        # the broad, light component still wins beyond ±35.07.
+        p = (0.0, 4.0, 1e-200, 0.0, 1.0, 1.0)
+        @test bnd(p...) ≈ -35.06984139416161 rtol = 1e-12
+        @test sort(SMLMClustering._gaussian_crossings(p...)) ≈ [-35.06984139416161, 35.06984139416161] rtol = 1e-12
+        p = (0.0, 1.0, 1e-150, 0.0, 1e-12, 1.0)
+        @test bnd(p...) ≈ -2.6803107077629275e-5 rtol = 1e-12
+        # A variance ratio of 1e312 (beyond floatmax) with weights that bring r near 4,
+        # and a ratio near 1.5 whose two log ratios (about 37 each) nearly cancel.
+        p = (0.0, 1e300, 1.0, 0.0, 1e-12, 2e-156)
+        @test bnd(p...) ≈ ref(p...) rtol = 1e-12
+        p = (0.0, 1e4, 0.9999999876373333, 0.0, 1e-12, 1.2362666666666665e-8)
+        @test abs(bnd(p...) - ref(p...)) <= 4eps(abs(ref(p...)))
+        # Equal variances of 1e308: the weight shift L σ²/(2δ) must not overflow.
+        @test bnd(0.0, 1e308, 0.75, 2.0, 1e308, 0.25) ≈ 5.493061443340548e307 rtol = 1e-12
+        @test bnd(0.0, 1e308, 0.5, 0.125, 1e308, 0.5) == 0.0625          # equal weights: the midpoint
+        @test bnd(0.0, 1e308, 0.49, 0.125, 1e308, 0.51) ≈ -3.200426769095936e307 rtol = 1e-12
+        # The extreme-ratio case above, mirrored: 1/σ1² − 1/σ2² must not overflow.
+        p = (0.0, 1e-12, 2e-156, 0.0, 1e300, 1.0)
+        @test bnd(p...) ≈ 1.177410022515475e-6 rtol = 1e-12
+        # L near 0 must not depend on the global BigFloat precision.
+        L = SMLMClustering._log_ratio_exact(1.0, 1.0 + 1e-9, 0.5, 0.5 + 1e-9)
+        @test setprecision(() -> SMLMClustering._log_ratio_exact(1.0, 1.0 + 1e-9, 0.5, 0.5 + 1e-9), BigFloat, 2) == L
+        # Equal means, the narrow component's weighted peak exactly equal to the broad
+        # one's: it touches the top at the mean only, so the broad component wins
+        # everywhere and the narrow one gets no regime (-Inf when the narrow one is the
+        # lower component, Inf when it is the upper). The squared-mean form turned the
+        # touch into a short crossing and gave it everything below the mean, and two
+        # rounded log ratios still did for some pairs. Exact touches: odd a < b with
+        # a + b = P a power of 2, variances a²·2^e and b²·2^e, weights a/P and b/P.
+        # Nudging the narrow weight one ulp up makes it lead at the mean, so it wins a
+        # short stretch and keeps a regime; one ulp down, it never wins.
+        thr = SMLMClustering._regime_thresholds
+        n_touch = 0
+        touch_ok = Bool[]; up_ok = Bool[]; down_ok = Bool[]
+        for P in (8, 32, 256, 1024), a in 1:2:(P - 1), e in (-40, -4, 0, 3), μ in (0.5, 3.4604402001386956, 7.25)
+            b = P - a
+            (a < b && gcd(a, b) == 1) || continue
+            sn, sb, wn, wb = a^2 * 2.0^e, b^2 * 2.0^e, a / P, b / P
+            n_touch += 1
+            push!(touch_ok, bnd(μ, sn, wn, μ, sb, wb) == -Inf && thr((means = [μ, μ], vars = [sn, sb], weights = [wn, wb])) == [-Inf] &&
+                            bnd(μ, sb, wb, μ, sn, wn) == Inf && thr((means = [μ, μ], vars = [sb, sn], weights = [wb, wn])) == [Inf])
+            tu = thr((means = [μ, μ], vars = [sn, sb], weights = [nextfloat(wn), wb]))
+            push!(up_ok, isfinite(only(tu)) && only(tu) > μ)
+            push!(down_ok, thr((means = [μ, μ], vars = [sn, sb], weights = [prevfloat(wn), wb])) == [-Inf])
+        end
+        @test n_touch > 1000
+        @test all(touch_ok)
+        @test all(up_ok)
+        @test all(down_ok)
+        @test thr((means = [0.5, 0.5], vars = [3.0625, 39.0625], weights = [0.21875, 0.78125])) == [-Inf]
+    end
+
+    @testset "pairwise crossings against a 512-bit reference" begin
+        cross = SMLMClustering._gaussian_crossings
+        function refx(m1, v1, w1, m2, v2, w2)
+            setprecision(BigFloat, 512) do
+                μ1, s1, a, μ2, s2, b = big.((m1, v1, w1, m2, v2, w2))
+                A = 1 / s1 - 1 / s2
+                B = -2 * (μ1 / s1 - μ2 / s2)
+                C = μ1^2 / s1 - μ2^2 / s2 + log(s1 / s2) - 2 * log(a / b)
+                A == 0 && return B == 0 ? Float64[] : [Float64(-C / B)]
+                D = B^2 - 4A * C
+                D <= 0 && return Float64[]
+                sort(Float64.([(-B - sqrt(D)) / (2A), (-B + sqrt(D)) / (2A)]))
+            end
+        end
+        # Means far apart or a few ulps apart, variances from 1e-12 to 1, their ratio
+        # near 1 or spread widely, any weights.
+        rng = Xoshiro(18)
+        ok = Bool[]; n_two = 0; n_close = 0
+        for _ in 1:3000
+            m1 = 10 * rand(rng)
+            close = rand(rng) < 0.5
+            n_close += close
+            m2 = close ? m1 + rand(rng, 1:1000) * eps(m1) : m1 + 3 * rand(rng)
+            v1 = 10.0^(-12 + 12 * rand(rng))
+            v2 = v1 * (rand(rng) < 0.5 ? 1 + rand(rng) : exp(4 * randn(rng)))
+            a, b = rand(rng), rand(rng)
+            got = sort(cross(m1, v1, a, m2, v2, b))
+            want = refx(m1, v1, a, m2, v2, b)
+            n_two += length(want) == 2
+            tol = 1e-9 * (abs(m1) + sqrt(max(v1, v2)))
+            push!(ok, length(got) == length(want) && all(abs.(got .- want) .<= tol))
+        end
+        @test n_close > 1000 && n_two > 1000
+        @test all(ok)
+    end
+
+    @testset "regime thresholds: a component that never wins gets an empty regime" begin
+        lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
+        thr = SMLMClustering._regime_thresholds
+        # Two components: the pairwise boundary.
+        @test thr((means = [0.0, 3.0], vars = [1.0, 0.25], weights = [0.5, 0.5])) ==
+              [SMLMClustering._gaussian_decision_boundary(0.0, 1.0, 0.5, 3.0, 0.25, 0.5)]
+        # Three equal-variance components, the middle one 50 times lighter: the pairwise
+        # boundaries 1|2 = 2.95 and 2|3 = 1.05 are out of order (the released code returned
+        # them, and cluster rejects unsorted thresholds), so component 2 never wins and both
+        # thresholds are the 1|3 boundary, 2.0.
+        fit3 = (means = [0.0, 2.0, 4.0], vars = [1.0, 1.0, 1.0], weights = [0.495, 0.01, 0.495])
+        @test thr(fit3) ≈ [2.0, 2.0] atol = 1e-12
+        # Equal variances: the thresholds reproduce the Bayes classifier argmax_k w_k N_k
+        # exactly (bins as in _unary_from_thresholds: x >= t_k is above regime k).
+        rng = Xoshiro(13)
+        agree = Bool[]; sorted = Bool[]; n_empty = 0
+        for _ in 1:300
+            K = rand(rng, 3:5)
+            m = sort(6 * rand(rng, K)); v = fill(0.1 + rand(rng), K)
+            w = 0.02 .+ rand(rng, K); w ./= sum(w)
+            t = thr((means = m, vars = v, weights = w))
+            push!(sorted, issorted(t))
+            n_empty += any(k -> t[k] == t[k+1], 1:K-2)
+            for x in range(m[1] - 3, m[end] + 3; length = 401)
+                bayes = argmax([lwn(x, m[k], v[k], w[k]) for k in 1:K])
+                push!(agree, 1 + count(<=(x), t) == bayes)
+            end
+        end
+        @test n_empty > 20
+        @test all(agree)
+        # Unequal variances: always sorted, so cluster accepts them.
+        for _ in 1:300
+            K = rand(rng, 3:5)
+            m = sort(6 * rand(rng, K)); v = 0.05 .+ 2 * rand(rng, K)
+            w = 0.02 .+ rand(rng, K); w ./= sum(w)
+            push!(sorted, issorted(thr((means = m, vars = v, weights = w))))
+        end
+        @test all(sorted)
+    end
+
+    @testset "regime thresholds: no crossing, one component wins everywhere" begin
+        lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
+        bnd = SMLMClustering._gaussian_decision_boundary
+        thr = SMLMClustering._regime_thresholds
+        # The threshold is where the upper regime starts: -Inf when the upper component
+        # wins everywhere, +Inf when it never does. Same mean and variance: the heavier wins
+        # everywhere; identical components: no preference, any split (the shared mean).
+        @test bnd(1.0, 1.0, 0.3, 1.0, 1.0, 0.7) == -Inf
+        @test bnd(1.0, 1.0, 0.7, 1.0, 1.0, 0.3) == Inf
+        @test bnd(1.0, 1.0, 0.5, 1.0, 1.0, 0.5) == 1.0
+        # Unequal variances, no crossing: a narrow, light component under a broad one.
+        f = x -> lwn(x, 0.0, 1.0, 0.999) - lwn(x, 1.0, 0.01, 0.001)
+        @test all(x -> f(x) > 0, range(-50, 50; length = 10001))
+        @test bnd(0.0, 1.0, 0.999, 1.0, 0.01, 0.001) == Inf
+        @test bnd(-1.0, 0.01, 0.001, 0.0, 1.0, 0.999) == -Inf
+        # Nearly equal variances (A ≈ 1e-13, not zero): the densities cross far out, and
+        # the threshold is that crossing, not the midpoint. The inputs are ill-conditioned
+        # (A loses digits in Float64), hence the loose tolerance against a BigFloat root.
+        p = (0.0, 1.0, 0.9, 1e-14, 1 + 1e-13, 0.1)
+        A = 1 / big(p[2]) - 1 / big(p[5])
+        B = -2 * (big(p[1]) / p[2] - big(p[4]) / p[5])
+        C = big(p[1])^2 / p[2] - big(p[4])^2 / p[5] + log(big(p[2]) / p[5]) - 2 * log(big(p[3]) / p[6])
+        @test bnd(p...) ≈ Float64((-B + sqrt(B^2 - 4A * C)) / (2A)) rtol = 1e-2
+        @test bnd(p...) > 1e6
+        # A narrow, light middle component under two broad ones never wins: its regime is
+        # empty and both thresholds are the 1|3 boundary, 1.0 (not the midpoints 0.5, 1.5).
+        @test thr((means = [0.0, 1.0, 2.0], vars = [1.0, 0.01, 1.0],
+                   weights = [0.4995, 0.001, 0.4995])) ≈ [1.0, 1.0] atol = 1e-12
+        # Same mean and variance as its lower neighbor, lighter: component 3 never wins.
+        t = thr((means = [0.0, 1.0, 1.0, 3.0], vars = ones(4), weights = [0.1, 0.6, 0.2, 0.1]))
+        @test t[1] ≈ bnd(0.0, 1.0, 0.1, 1.0, 1.0, 0.6) atol = 1e-12
+        @test t[2] == t[3]
+        @test t[2] ≈ bnd(1.0, 1.0, 0.6, 3.0, 1.0, 0.1) atol = 1e-12
+        # An end component that never wins: its regime is empty through an infinite threshold.
+        @test thr((means = [0.0, 1.0], vars = [1.0, 0.01], weights = [0.999, 0.001])) == [Inf]
+        t = thr((means = [-1.0, 0.0, 3.0], vars = [0.01, 1.0, 1.0], weights = [0.001, 0.5, 0.499]))
+        @test t[1] == -Inf
+        @test t[2] ≈ bnd(0.0, 1.0, 0.5, 3.0, 1.0, 0.499) atol = 1e-12
+        # Dominated by a component that is not its neighbor: the broad first component is
+        # above the narrow, light third one everywhere (pair boundary +Inf), so component 3
+        # gets no regime, though it overtakes component 2 at 2.47. Mirrored: component 1.
+        @test bnd(0.0, 1.0, 0.5, 2.0, 0.25, 0.01) == Inf
+        t = thr((means = [0.0, 1.0, 2.0], vars = [1.0, 0.25, 0.25], weights = [0.5, 0.49, 0.01]))
+        @test t[1] ≈ bnd(0.0, 1.0, 0.5, 1.0, 0.25, 0.49) atol = 1e-12
+        @test t[2] == Inf
+        t = thr((means = [0.0, 1.0, 2.0], vars = [0.25, 0.25, 1.0], weights = [0.01, 0.49, 0.5]))
+        @test t[1] == -Inf
+        @test t[2] ≈ bnd(1.0, 0.25, 0.49, 2.0, 1.0, 0.5) atol = 1e-12
+        # Unequal variances: every component that some other component is above everywhere
+        # gets an empty regime, and the thresholds stay sorted. Oracle: lwn_j - lwn_k is the
+        # quadratic a x² + b x + c below; j is above k everywhere iff a > 0 and b² < 4ac.
+        # Computed in 256-bit arithmetic, so the squared means cancel without loss.
+        function above_everywhere(j, k, m, v, w)
+            setprecision(BigFloat, 256) do
+                mj, mk, vj, vk, wj, wk = big.((m[j], m[k], v[j], v[k], w[j], w[k]))
+                a = 1 / (2vk) - 1 / (2vj)
+                b = mj / vj - mk / vk
+                c = log(wj / wk) - log(vj / vk) / 2 - mj^2 / (2vj) + mk^2 / (2vk)
+                a > 0 && b^2 < 4a * c
+            end
+        end
+        # The oracle itself: means 1e-9 apart at variances 1e-12 and 4e-12; component 1
+        # is ahead at its own mean, so component 2 is not above it everywhere.
+        @test !above_everywhere(2, 1, [0.1, 0.1 + 1e-9], [1e-12, 4e-12], [1 / 3, 2 / 3])
+        rng = Xoshiro(15)
+        ok = Bool[]; n_dom = 0
+        for _ in 1:500
+            K = rand(rng, 2:5)
+            m = sort(4 * rand(rng, K)); v = 0.05 .+ 2 * rand(rng, K)
+            w = 0.005 .+ rand(rng, K); w ./= sum(w)
+            t = thr((means = m, vars = v, weights = w))
+            te = [-Inf; t; Inf]                    # regime k is [te[k], te[k+1])
+            for k in 1:K
+                dominated = any(j -> j != k && above_everywhere(j, k, m, v, w), 1:K)
+                n_dom += dominated
+                dominated && push!(ok, te[k] == te[k + 1])
+            end
+            push!(ok, issorted(t))
+        end
+        @test n_dom > 50
+        @test all(ok)
+        # Equal variances with tied means: the thresholds still reproduce the Bayes
+        # classifier argmax_k w_k N_k (bins as in _unary_from_thresholds).
+        rng = Xoshiro(14)
+        agree = Bool[]; n_tied = 0
+        for _ in 1:300
+            K = rand(rng, 2:5)
+            m = sort(Float64.(rand(rng, 0:3, K))); v = fill(0.1 + rand(rng), K)
+            w = 0.02 .+ rand(rng, K); w ./= sum(w)
+            n_tied += !allunique(m)
+            t = thr((means = m, vars = v, weights = w))
+            for x in range(m[1] - 3, m[end] + 3; length = 401)
+                bayes = argmax([lwn(x, m[k], v[k], w[k]) for k in 1:K])
+                push!(agree, 1 + count(<=(x), t) == bayes)
+            end
+        end
+        @test n_tied > 100
+        @test all(agree)
+    end
+
+    @testset "regime thresholds: every non-empty regime holds points its component wins" begin
+        lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
+        thr = SMLMClustering._regime_thresholds
+        # Exact brute force in 512-bit arithmetic: each non-empty regime [t_{k-1}, t_k)
+        # holds a stretch where component k has the highest weighted density among the
+        # components `against` (all of them unless told otherwise). Between consecutive
+        # pairwise crossings, computed here in 512 bits, the order of the components is
+        # fixed, so one point per piece decides; each pair's vertex is a cut too, so no
+        # piece is probed only at a touch. Component k wins at a point when every
+        # other one is below it by more than 1e-60 (far above 512-bit rounding, so a touch
+        # equal up to rounding does not count) or identical to it.
+        function wins_in_own_regime(m, v, w, t; against = eachindex(m))
+            setprecision(BigFloat, 512) do
+                te = big.([-Inf; t; Inf])
+                same(j, k) = m[j] == m[k] && v[j] == v[k] && w[j] == w[k]
+                lw(j, x) = lwn(x, big(m[j]), big(v[j]), big(w[j]))
+                function roots(i, j)
+                    μ1, s1, a, μ2, s2, b = big.((m[i], v[i], w[i], m[j], v[j], w[j]))
+                    A = 1 / s1 - 1 / s2
+                    B = -2 * (μ1 / s1 - μ2 / s2)
+                    C = μ1^2 / s1 - μ2^2 / s2 + log(s1 / s2) - 2 * log(a / b)
+                    A == 0 && return B == 0 ? BigFloat[] : [-C / B]
+                    D = B^2 - 4A * C
+                    vertex = -B / (2A)                # where a touch would be
+                    D > 0 ? [(-B - sqrt(D)) / (2A), vertex, (-B + sqrt(D)) / (2A)] : [vertex]
+                end
+                cuts = sort!(reduce(vcat, [roots(i, j) for i in eachindex(m) for j in eachindex(m) if i < j];
+                                    init = BigFloat[]))
+                all(eachindex(m)) do k
+                    a, b = te[k], te[k + 1]
+                    a < b || return true                               # empty regime
+                    e = [a; filter(c -> a < c < b, cuts); b]
+                    any(1:(length(e) - 1)) do i
+                        lo, hi = e[i], e[i + 1]
+                        x = isfinite(lo) && isfinite(hi) ? (lo + hi) / 2 :
+                            isfinite(lo) ? lo + 1 + abs(lo) : isfinite(hi) ? hi - 1 - abs(hi) : big(0)
+                        lk = lw(k, x)
+                        all(j -> lw(j, x) < lk - big(1e-60) || same(j, k), against)
+                    end
+                end
+            end
+        end
+        # The oracle itself: a regime far from the means is still checked (component 1 is
+        # below component 2 everywhere, so a cut at -100 must fail), a tie between
+        # identical components counts as winning, a single-point touch does not, and a
+        # narrow component ahead by 5e-13 at 0 (and on a short stretch around it) does.
+        mT, vT, wT = [0.0, 1.0], [0.01, 1.0], [0.001, 0.999]
+        @test !wins_in_own_regime(mT, vT, wT, [-100.0])
+        @test thr((means = mT, vars = vT, weights = wT)) == [-Inf]
+        fI = (means = [1.0, 1.0], vars = [1.0, 1.0], weights = [0.5, 0.5])
+        @test wins_in_own_regime(fI.means, fI.vars, fI.weights, thr(fI))
+        @test thr(fI) == [1.0]                   # ties count: both keep a regime
+        @test !wins_in_own_regime([0.0, 0.0], [1.0, 4.0], [1.0, 2.0], [1.0])
+        fS = (means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1 + 5e-13, 2.0])
+        tS = thr(fS)
+        @test only(tS) > 0
+        @test wins_in_own_regime(fS.means, fS.vars, fS.weights, tS)
+        # A component of variance 1e-12 wins only within 5.4e-6 of its mean.
+        fN = (means = [0.0, 1.0], vars = [1e-12, 1.0], weights = [0.5, 0.5])
+        @test wins_in_own_regime(fN.means, fN.vars, fN.weights, thr(fN))
+        # The exported calibration at five regimes on eight hand-placed pairs: component 2
+        # leads by at most 4e-9 on a stretch 1.2e-5 wide; its regime is kept and the
+        # second threshold is the fit's 512-bit boundary, -0.037681622778413096, to the
+        # accuracy the fit's own last digits allow (one ulp of one weight moves it up to
+        # 1.3e-13), and every regime stays non-empty.
+        r = [0.5166801710922055, 0.3424192850358469, 0.7616833234036463, 0.5832507982506917,
+             0.34568419999805183, 0.5665954355356448, 0.4390828660759951, 0.26959845068134936]
+        smld = _make_2d_smld(vcat([[(0.0, 100.0i, 1), (r[i], 100.0i, 1)] for i in 1:8]...))
+        fit5 = calibrate_regime_gaussians(smld; n_regimes = 5, density_k = 1)
+        t5c = calibrate_regime_thresholds(smld; n_regimes = 5, density_k = 1)
+        @test t5c == thr(fit5)
+        @test wins_in_own_regime(fit5.means, fit5.vars, fit5.weights, t5c)
+        @test abs(t5c[2] - -0.037681622778413096) < 4e-13
+        @test all(isfinite, t5c) && all(>(0), diff(t5c))
+        # An exact touch whose only probe point without the vertex cut would be the touch.
+        @test thr((means = [0.0, 0.0], vars = [1.0, 9.0], weights = [0.25, 0.75])) == [-Inf]
+        @test wins_in_own_regime([0.0, 0.0], [1.0, 9.0], [0.25, 0.75], [-Inf])
+        # Touching the top at a single point is not winning: the narrow component equals
+        # the broad one only at 0 and is below it everywhere else, so it gets no regime.
+        @test thr((means = [0.0, 0.0], vars = [1.0, 4.0], weights = [1.0, 2.0])) == [-Inf]
+        # Removal order. On the first pass components 3 and 5 both fail on their intervals;
+        # the lower-mean one, 3, is removed first, and with 3 gone component 5 wins its
+        # interval and is kept. Removing 5 first would make the last threshold Inf. The
+        # guarantee is stated against the components not removed (1, 2, 4, 5): the broad
+        # removed component 3 is higher than component 5 on all of regime 5, the interval
+        # approximation the docstring describes.
+        w5 = [5.0, 6.0, 5.0, 9.0, 1.0]; w5 ./= sum(w5)
+        f5 = (means = [-1.0, -1.0, 0.0, 2.0, 2.0], vars = [1.53, 0.43, 10.91, 0.34, 0.52], weights = w5)
+        t5 = thr(f5)
+        @test t5[2] == t5[3]
+        @test t5[4] ≈ 4.175696515855639 rtol = 1e-12
+        @test wins_in_own_regime(f5.means, f5.vars, f5.weights, t5; against = [1, 2, 4, 5])
+        # 4 regimes, unequal variances: the neighbor-only walk gave component 3 the range
+        # [-0.83, -0.21), where component 1 is highest everywhere; now its regime is empty.
+        w4 = [0.342, 0.254, 0.099, 0.304]; w4 ./= sum(w4)
+        f4 = (means = [-2.506, -2.313, 0.291, 1.650], vars = [2.447, 0.496, 4.875, 0.858], weights = w4)
+        t4 = thr(f4)
+        @test t4[2] == t4[3]
+        @test wins_in_own_regime(f4.means, f4.vars, f4.weights, t4)
+        # 3 regimes: the end component 1 kept (-Inf, -0.83) though it is highest nowhere,
+        # while the broad component 2, highest on most of that range, had an empty regime.
+        f3 = (means = [0.433, 0.515, 0.729], vars = [0.826, 1.802, 0.663], weights = [0.234, 0.267, 0.499])
+        t3 = thr(f3)
+        @test t3[1] == -Inf
+        @test -0.71 < t3[2] < -0.69
+        @test wins_in_own_regime(f3.means, f3.vars, f3.weights, t3)
+        # Random unequal-variance mixtures at 3 to 5 regimes, compared with all the
+        # components: stronger than the guarantee (see the removal-order case above), and
+        # it holds for these mixtures.
+        rng = Xoshiro(16)
+        ok = Bool[]
+        for K in 3:5, _ in 1:400
+            m = sort(2 .* randn(rng, K)); v = exp.(randn(rng, K)); w = rand(rng, K); w ./= sum(w)
+            t = thr((means = m, vars = v, weights = w))
+            push!(ok, issorted(t) && wins_in_own_regime(m, v, w, t))
+        end
+        @test all(ok)
+    end
+
     @testset "calibrate_regime_thresholds: argument validation" begin
         smld = _make_2d_smld([(0.0, 0.0, 1), (1.0, 0.0, 1), (0.0, 1.0, 1),
                               (1.0, 1.0, 1), (0.5, 0.5, 1)])
@@ -168,397 +625,126 @@ using Statistics
         @test_throws ArgumentError calibrate_regime_gaussians(smld_tiny; n_regimes = 2)
     end
 
-    if SMLM_TEST_FULL
-    @testset "2-regime synthetic: blob recovered, background is noise" begin
-        rng = Xoshiro(20260429)
-        # 200 background points in a 5x5 box; 60 tight blob at (2.5, 2.5), σ=0.05 μm.
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:200
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
+    # Simulated scene for the exported calibration path: a uniform background in a
+    # 5 x 5 µm field plus six tight blobs.
+    function _calibration_scene(seed)
+        rng = Xoshiro(seed)
+        pts = [(5 * rand(rng), 5 * rand(rng), 1) for _ in 1:600]
+        for _ in 1:6
+            append!(pts, _blob(rng, 0.5 + 4 * rand(rng), 0.5 + 4 * rand(rng), 0.03, 60))
         end
-        append!(pts, _blob(rng, 2.5, 2.5, 0.05, 60))
-        smld = _make_2d_smld(pts; n_datasets = 1)
-
-        cfg = MRFDensityClusterConfig(per_dataset = false, min_points = 10)
-        smld_out, info = cluster(smld, cfg)
-        @test info.n_clusters >= 1
-        # Blob is by far the largest cluster; should sweep up most of the
-        # 60 blob points.
-        @test maximum(info.cluster_sizes) >= 40
-        # Most of the background should be noise (id = 0).
-        bg_indices = 1:200
-        bg_noise = count(i -> smld_out.emitters[i].id == 0, bg_indices)
-        @test bg_noise > 150  # allow some bleed at the boundary
-        # Regime metadata exists.
-        regimes = smld_out.metadata["mrf_regime_per_emitter"]
-        @test length(regimes) == length(smld.emitters)
-        @test all(r -> 0 <= r <= 2, regimes)
+        return _make_2d_smld(pts)
     end
-    end  # SMLM_TEST_FULL
 
-    if SMLM_TEST_FULL
-    @testset "3-regime synthetic: three density tiers identified via metadata" begin
-        rng = Xoshiro(20260429)
-        # Tier 1: low-density background in a 6×6 box.
-        # Tier 2: medium patch in [1, 2] × [1, 2].
-        # Tier 3: tight blob at (4, 4), σ=0.04.
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:300
-            push!(pts, (6.0 * rand(rng), 6.0 * rand(rng), 1))
+    @testset "calibrate_regime_thresholds: the Bayes boundary of its own fit" begin
+        lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
+        smld = _calibration_scene(21)
+        for est in (:knn, :voronoi)
+            fit = calibrate_regime_gaussians(smld; n_regimes = 2, density_estimator = est)
+            thr = @test_logs calibrate_regime_thresholds(smld; n_regimes = 2, density_estimator = est)
+            @test thr ≈ SMLMClustering._regime_thresholds(fit) rtol = 1e-10
+            @test length(thr) == 1 && isfinite(thr[1])
+            # The returned threshold is where the two weighted densities cross, with the
+            # lower component winning just below it and the upper just above.
+            t = thr[1]
+            d(x) = lwn(x, fit.means[1], fit.vars[1], fit.weights[1]) -
+                   lwn(x, fit.means[2], fit.vars[2], fit.weights[2])
+            @test abs(d(t)) < 1e-8
+            @test d(t - 1e-3) > 0 && d(t + 1e-3) < 0
+            # Three regimes: the same function of the three-component fit, sorted.
+            fit3 = calibrate_regime_gaussians(smld; n_regimes = 3, density_estimator = est)
+            thr3 = calibrate_regime_thresholds(smld; n_regimes = 3, density_estimator = est)
+            @test thr3 ≈ SMLMClustering._regime_thresholds(fit3) rtol = 1e-10
+            @test length(thr3) == 2 && issorted(thr3)
         end
-        for _ in 1:120
-            push!(pts, (1.0 + 1.0 * rand(rng), 1.0 + 1.0 * rand(rng), 1))
-        end
-        append!(pts, _blob(rng, 4.0, 4.0, 0.04, 80))
-        smld = _make_2d_smld(pts; n_datasets = 1)
-
-        cfg = MRFDensityClusterConfig(n_regimes = 3, per_dataset = false,
-                                      min_points = 8)
-        smld_out, info = cluster(smld, cfg)
-        regimes = smld_out.metadata["mrf_regime_per_emitter"]
-        # All three regime levels should be represented.
-        @test 1 in regimes
-        @test 2 in regimes
-        @test 3 in regimes
-        # GMM means recorded.
-        means = smld_out.metadata["mrf_regime_means"]
-        @test length(means) == 1
-        @test length(means[1]) == 3
-        @test issorted(means[1])  # sorted ascending
-        # Highest density blob → some clusters formed.
-        @test info.n_clusters >= 1
     end
-    end  # SMLM_TEST_FULL
 
-    if SMLM_TEST_FULL
-    @testset "missing-middle: MRF smoothness keeps borderline middle points in cluster" begin
-        rng = Xoshiro(20260429)
-        # Dense blob at (2.5, 2.5), σ=0.06 μm, plus a few "intermediate"
-        # points in the middle that, on their own, would be at borderline
-        # density. Then surround with low-density background.
-        pts = Tuple{Float64,Float64,Int}[]
-        # Dense blob.
-        append!(pts, _blob(rng, 2.5, 2.5, 0.06, 80))
-        # Background noise.
-        for _ in 1:200
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
-        end
-        smld = _make_2d_smld(pts; n_datasets = 1)
-
-        cfg = MRFDensityClusterConfig(per_dataset = false, min_points = 10)
-        smld_out, info = cluster(smld, cfg)
-        @test info.n_clusters >= 1
-        # The cluster shouldn't have implausibly small size (smoothness
-        # should pull in borderline points).
-        @test maximum(info.cluster_sizes) >= 50
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "spurious-small: 4-emitter knot dies, 50-emitter blob survives" begin
-        rng = Xoshiro(20260429)
-        pts = Tuple{Float64,Float64,Int}[]
-        # Background.
-        for _ in 1:200
-            push!(pts, (8.0 * rand(rng), 8.0 * rand(rng), 1))
-        end
-        # 50-emitter genuine blob.
-        append!(pts, _blob(rng, 6.0, 6.0, 0.05, 50))
-        # 4-emitter tight knot far from the blob (so MRF smoothness can
-        # plausibly demote it).
-        append!(pts, _blob(rng, 1.5, 1.5, 0.005, 4))
-        smld = _make_2d_smld(pts; n_datasets = 1)
-
-        cfg = MRFDensityClusterConfig(per_dataset = false, min_points = 5)
-        smld_out, info = cluster(smld, cfg)
-        # The min_points=5 size filter ensures the 4-knot can't survive
-        # even if it locally passes the regime test.
-        @test all(s -> s >= 5, info.cluster_sizes)
-        # The 50-blob should be one of the recovered clusters.
-        @test maximum(info.cluster_sizes) >= 30
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "regime_thresholds override bypasses GMM" begin
-        rng = Xoshiro(20260429)
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:200
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
-        end
-        append!(pts, _blob(rng, 2.5, 2.5, 0.05, 60))
-        smld = _make_2d_smld(pts; n_datasets = 1)
-
-        # Pick a threshold roughly between background and blob log-density.
-        # Background ~200/25 = 8 μm⁻², log≈2.1; blob inside σ²~3e-3 μm² so
-        # density ~hundreds → log~5+. Pick 4.0 as a neutral split.
-        cfg = MRFDensityClusterConfig(per_dataset = false,
-                                      regime_thresholds = [4.0],
-                                      min_points = 10)
-        smld_out, info = cluster(smld, cfg)
-        # When thresholds are explicit, regime_means metadata is filled with NaN.
-        means = smld_out.metadata["mrf_regime_means"]
-        @test length(means) == 1
-        @test all(isnan, means[1])
-        # And we should still recover the blob.
-        @test info.n_clusters >= 1
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "per_dataset=true: each dataset gets its own GMM fit" begin
-        rng = Xoshiro(20260429)
-        # ds 1: low-density bg + blob.
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:120
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
-        end
-        append!(pts, [(p[1], p[2], 1) for p in _blob(rng, 2.5, 2.5, 0.05, 50)])
-        n_ds1 = length(pts)
-        # ds 2: roughly 10x denser background + blob (different scale).
-        for _ in 1:120
-            push!(pts, (1.5 * rand(rng), 1.5 * rand(rng), 2))
-        end
-        append!(pts, [(p[1], p[2], 2) for p in _blob(rng, 0.75, 0.75, 0.02, 50)])
-        smld = _make_2d_smld(pts; n_datasets = 2)
-
-        cfg = MRFDensityClusterConfig(per_dataset = true, min_points = 8)
-        smld_out, info = cluster(smld, cfg)
-        means = smld_out.metadata["mrf_regime_means"]
-        @test length(means) == 2  # one fit per dataset
-        # Each dataset should pick up at least one cluster.
-        ds1_n_clusters = length(unique([smld_out.emitters[i].id for i in 1:n_ds1
-                                         if smld_out.emitters[i].id > 0]))
-        ds2_n_clusters = length(unique([smld_out.emitters[i].id for i in (n_ds1+1):length(smld_out.emitters)
-                                         if smld_out.emitters[i].id > 0]))
-        @test ds1_n_clusters >= 1
-        @test ds2_n_clusters >= 1
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset ":knn graph mode produces a clustering with similar shape to :delaunay" begin
-        rng = Xoshiro(20260429)
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:150
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
-        end
-        append!(pts, _blob(rng, 2.5, 2.5, 0.05, 60))
-        smld = _make_2d_smld(pts; n_datasets = 1)
-
-        cfg_dt = MRFDensityClusterConfig(per_dataset = false, min_points = 10,
-                                         graph_kind = :delaunay)
-        cfg_kn = MRFDensityClusterConfig(per_dataset = false, min_points = 10,
-                                         graph_kind = :knn, graph_k = 10)
-        _, info_dt = cluster(smld, cfg_dt)
-        _, info_kn = cluster(smld, cfg_kn)
-        # Both methods should find at least one cluster — counts may differ
-        # slightly, structure should match.
-        @test info_dt.n_clusters >= 1
-        @test info_kn.n_clusters >= 1
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "deterministic reproducibility on identical input" begin
-        rng = Xoshiro(20260429)
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:120
-            push!(pts, (4.0 * rand(rng), 4.0 * rand(rng), 1))
-        end
-        append!(pts, _blob(rng, 2.0, 2.0, 0.05, 50))
-        smld_a = _make_2d_smld(pts; n_datasets = 1)
-        smld_b = _make_2d_smld(pts; n_datasets = 1)
-        cfg = MRFDensityClusterConfig(per_dataset = false, min_points = 10)
-        out_a, _ = cluster(smld_a, cfg)
-        out_b, _ = cluster(smld_b, cfg)
-        @test [e.id for e in out_a.emitters] == [e.id for e in out_b.emitters]
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "remove_unclustered=true: returned smld contains only clustered emitters" begin
-        rng = Xoshiro(20260429)
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:100
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
-        end
-        append!(pts, _blob(rng, 2.5, 2.5, 0.05, 60))
-        smld = _make_2d_smld(pts; n_datasets = 1)
-        cfg = MRFDensityClusterConfig(per_dataset = false, min_points = 10,
-                                      remove_unclustered = true)
-        smld_out, info = cluster(smld, cfg)
-        @test all(e -> e.id > 0, smld_out.emitters)
-        @test length(smld_out.emitters) == info.n_clustered
-    end
-    end  # SMLM_TEST_FULL
-
-    if SMLM_TEST_FULL
-    @testset "calibrate_regime_thresholds: 2-regime helper recovers GMM split point" begin
-        rng = Xoshiro(20260430)
-        # Calibration data: low-density background + tight blob — same shape as
-        # the 2-regime synthetic above but a different RNG seed so the test
-        # verifies the calibrated threshold transports to fresh data.
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:200
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
-        end
-        append!(pts, _blob(rng, 2.5, 2.5, 0.05, 60))
-        cal_smld = _make_2d_smld(pts; n_datasets = 1)
-
-        # Fit thresholds via the helper. With 2 regimes we expect a single
-        # threshold strictly between the background and blob log-densities.
-        thr = calibrate_regime_thresholds(cal_smld; n_regimes = 2,
-                                            density_estimator = :voronoi)
+    @testset "calibrate_regime_thresholds: nearly equal densities" begin
+        # Two pairs 0.1 µm and 0.10000001 µm apart: with density_k = 1 the pairs'
+        # log-densities differ by 2e-7, the fit puts its two means almost on top of each
+        # other at a tiny variance, and its boundary must still split the pairs. Before,
+        # the boundary came out at 4.0, above all four points.
+        smld = _make_2d_smld([(0.0, 0.0, 1), (0.1, 0.0, 1), (0.0, 2.0, 1), (0.10000001, 2.0, 1)])
+        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
+        lr = SMLMClustering._log_density_values(smld, :knn, 1)
         @test length(thr) == 1
-        @test issorted(thr)
-
-        gaussians = calibrate_regime_gaussians(cal_smld; n_regimes = 2,
-                                                density_estimator = :voronoi)
-        @test keys(gaussians) == (:means, :vars, :weights)
-        @test length(gaussians.means) == 2
-        @test issorted(gaussians.means)
-        @test all(>(0), gaussians.vars)
-        @test all(>(0), gaussians.weights)
-        @test isapprox(sum(gaussians.weights), 1.0; atol = 1e-8)
-
-        # Apply the calibrated thresholds on a fresh query SMLD; verify the
-        # override path runs to completion and the blob is recovered.
-        rng2 = Xoshiro(20260431)
-        pts2 = Tuple{Float64,Float64,Int}[]
-        for _ in 1:200
-            push!(pts2, (5.0 * rand(rng2), 5.0 * rand(rng2), 1))
-        end
-        append!(pts2, _blob(rng2, 2.5, 2.5, 0.05, 60))
-        query_smld = _make_2d_smld(pts2; n_datasets = 1)
-
-        cfg_override = MRFDensityClusterConfig(per_dataset = false,
-                                                regime_thresholds = thr,
-                                                min_points = 10)
-        out, info = cluster(query_smld, cfg_override)
-        @test info.n_clusters >= 1
-        means = out.metadata["mrf_regime_means"]
-        @test all(isnan, means[1])  # NaN signals "manual binning, no GMM fit"
-
-        cfg_soft = MRFDensityClusterConfig(per_dataset = false,
-                                           regime_gaussians = gaussians,
-                                           min_points = 10)
-        out_soft, info_soft = cluster(query_smld, cfg_soft)
-        @test info_soft.n_clusters >= 1
-        means_soft = out_soft.metadata["mrf_regime_means"]
-        @test isapprox(means_soft[1], gaussians.means; atol = 1e-10)
-
-        # 3-regime helper returns 2 thresholds, sorted ascending.
-        thr3 = calibrate_regime_thresholds(cal_smld; n_regimes = 3,
-                                            density_estimator = :voronoi)
-        @test length(thr3) == 2
-        @test issorted(thr3)
-
-        gaussians3 = calibrate_regime_gaussians(cal_smld; n_regimes = 3,
-                                                density_estimator = :voronoi)
-        @test length(gaussians3.means) == 3
-        @test issorted(gaussians3.means)
+        @test count(<(thr[1]), lr) == 2
+        # Four pairs at spacings 0.125, 1, 1 + 4e-16 and 10 µm: the fit's two components
+        # agree to rounding, and the upper one leads by about 1e-15 in log density far
+        # out. Comparing separately rounded log densities removed it and returned Inf;
+        # the comparison now uses the pair's log-odds quadratic, and the boundary is the
+        # fit's own, at -1.16628667698, with two emitters below it.
+        r = [0.125, 1.0, 1.0000000000000004, 10.0]
+        smld = _make_2d_smld(vcat([[(0.0, 100.0i, 1), (r[i], 100.0i, 1)] for i in 1:4]...))
+        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
+        lr = SMLMClustering._log_density_values(smld, :knn, 1)
+        @test thr[1] ≈ -1.16628667698 rtol = 1e-9
+        @test count(<(thr[1]), lr) == 2
+        # Four pairs at 0.1, 0.125, 0.3 and 0.375 µm: the fit has equal variances and
+        # equal weights, so its boundary is exactly the midpoint of its means.
+        r = [0.1, 0.125, 0.3, 0.375]
+        smld = _make_2d_smld(vcat([[(0.0, 10.0i, 1), (r[i], 10.0i, 1)] for i in 1:4]...))
+        fit = calibrate_regime_gaussians(smld; n_regimes = 2, density_k = 1)
+        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
+        @test fit.vars[1] == fit.vars[2] && fit.weights[1] == fit.weights[2]
+        @test thr[1] == (fit.means[1] + fit.means[2]) / 2
+        # Voronoi cells as small as 1e-309 µm²: 1/area overflowed to Inf and left the fit
+        # NaN; below 1/floatmax the log density is -log(area). Every other area gives
+        # log(1/area) exactly as before.
+        @test all(a -> SMLMClustering._log_inv_area(a) == log(1.0 / a), [1e-300, 1e-6, 0.37, 1.0, 2.5, 1e6, 1e300])
+        @test SMLMClustering._log_inv_area(1e-309) ≈ -log(1e-309)
+        # Through cluster: the fifth emitter's log density, log(1/area), equals the
+        # threshold to the last bit, so it is foreground and the five form one cluster
+        # (-log(area) is one ulp lower and left four).
+        smld = _make_2d_smld([(0.0, 0.0, 1), (2.0, 0.0, 1), (0.0, 2.0, 1), (2.0, 2.0, 1), (0.8, 1.1, 1)])
+        _, info = cluster(smld, MRFDensityClusterConfig(regime_thresholds = [-0.6705411482266566]))
+        @test info.n_clusters == 1 && info.n_clustered == 5
+        h = 2.0^-520     # a group 1e-156 µm across: its cells are below 1/floatmax
+        smld = _make_2d_smld([(0.0, 0.0, 1), (h, 0.0, 1), (0.0, h, 1), (h, h, 1), (2h, h, 1)])
+        lr = SMLMClustering._log_density_values(smld, :voronoi, 20)
+        @test all(isfinite, lr)
+        @test isfinite(only(calibrate_regime_thresholds(smld; n_regimes = 2, density_estimator = :voronoi)))
     end
-    end  # SMLM_TEST_FULL
 
-    if SMLM_TEST_FULL
-    @testset "calibrate_regime_thresholds: kNN estimator path runs and produces valid thresholds" begin
-        rng = Xoshiro(20260432)
-        pts = Tuple{Float64,Float64,Int}[]
-        for _ in 1:200
-            push!(pts, (5.0 * rand(rng), 5.0 * rand(rng), 1))
-        end
-        append!(pts, _blob(rng, 2.5, 2.5, 0.05, 60))
-        cal_smld = _make_2d_smld(pts; n_datasets = 1)
-
-        thr = calibrate_regime_thresholds(cal_smld; n_regimes = 2,
-                                            density_estimator = :knn,
-                                            density_k = 20)
-        @test length(thr) == 1
-        # The :knn estimator should produce a finite threshold (no NaN/Inf).
-        @test all(isfinite, thr)
+    @testset "cluster with infinite and repeated thresholds" begin
+        smld = _calibration_scene(22)
+        n = length(smld.emitters)
+        run(K, t) = cluster(smld, MRFDensityClusterConfig(n_regimes = K, regime_thresholds = t,
+                                                          density_estimator = :knn,
+                                                          per_dataset = false))
+        counts(o, K) = [count(==(k), o.metadata["mrf_regime_per_emitter"]) for k in 1:K]
+        o, info = run(2, [-Inf])                      # every emitter in the upper regime
+        @test counts(o, 2) == [0, n]
+        o, info = run(2, [Inf])                       # every emitter in the lower regime
+        @test counts(o, 2) == [n, 0]
+        @test info.n_clusters == 0
+        t = only(calibrate_regime_thresholds(smld; n_regimes = 2))
+        o2, info2 = run(2, [t])
+        c2 = counts(o2, 2)
+        @test all(>(0), c2)
+        o3, info3 = run(3, [t, t])                    # empty middle regime
+        @test counts(o3, 3) == [c2[1], 0, c2[2]]
+        o3, _ = run(3, [-Inf, t])                     # empty lowest regime
+        @test counts(o3, 3) == [0, c2[1], c2[2]]
+        o3, _ = run(3, [t, Inf])                      # empty highest regime
+        @test counts(o3, 3) == [c2[1], c2[2], 0]
     end
-    end  # SMLM_TEST_FULL
 
-    if SMLM_TEST_FULL
-    @testset "kNN density estimator outperforms Voronoi on elongated patches (Round 012)" begin
-        # Mini synthetic: low-density background plus three thick rectangular
-        # patches (AR 4-7) at 4× density. Both estimators work here, but kNN
-        # consistently outperforms Voronoi because cells along the patch
-        # boundary inflate. Tuned so kNN ball (k=8) stays mostly interior to
-        # the patches; thinner patches need k≤6 and the dev/scripts/ diagnostic
-        # on the full synthetic shows the headline mitigation at AR 8-20.
-        rng = Xoshiro(20260429)
-
-        function in_rect(cx, cy, hw, hh, θ, x, y)
-            dx = x - cx; dy = y - cy
-            c = cos(-θ); s = sin(-θ)
-            xl = c * dx - s * dy
-            yl = s * dx + c * dy
-            abs(xl) <= hw && abs(yl) <= hh
-        end
-
-        # Three thick rectangles inside [0, 2] × [0, 2]: 0.8x0.2, 0.8x0.15, 1.0x0.30.
-        rects = [
-            (cx = 0.6, cy = 0.5, hw = 0.4, hh = 0.10, θ = 0.0),
-            (cx = 1.3, cy = 0.7, hw = 0.4, hh = 0.075, θ = π/4),
-            (cx = 1.0, cy = 1.4, hw = 0.5, hh = 0.15, θ = -π/6),
-        ]
-
-        n_bg = 2000  # ≈500/μm² uniform background in 2×2 μm
-        pts = Tuple{Float64,Float64,Int}[]
-        gt  = Int[]  # 1 = low, 2 = high
-        for _ in 1:n_bg
-            x = 2.0 * rand(rng); y = 2.0 * rand(rng)
-            push!(pts, (x, y, 1))
-            in_high = any(r -> in_rect(r.cx, r.cy, r.hw, r.hh, r.θ, x, y), rects)
-            push!(gt, in_high ? 2 : 1)
-        end
-        # Add 250 emitters per rect — combined with bg-falling-in gives
-        # ~4× density inside the rectangles (~2000/μm² vs 500/μm²).
-        for r in rects
-            added = 0
-            while added < 250
-                cb = abs(cos(r.θ)); sb = abs(sin(r.θ))
-                dx = r.hw * cb + r.hh * sb
-                dy = r.hw * sb + r.hh * cb
-                x = r.cx + (2 * rand(rng) - 1) * dx
-                y = r.cy + (2 * rand(rng) - 1) * dy
-                if 0 < x < 2 && 0 < y < 2 && in_rect(r.cx, r.cy, r.hw, r.hh, r.θ, x, y)
-                    push!(pts, (x, y, 1))
-                    push!(gt, 2)
-                    added += 1
-                end
-            end
-        end
-
-        smld = _make_2d_smld(pts; n_datasets = 1)
-
-        # Baseline: Voronoi density.
-        cfg_v = MRFDensityClusterConfig(per_dataset = false,
-                                        density_estimator = :voronoi)
-        out_v, _ = cluster(smld, cfg_v)
-        regime_v = out_v.metadata["mrf_regime_per_emitter"]::Vector{Int}
-        pred_v = [r == 2 ? 2 : 1 for r in regime_v]
-        acc_v = count(pred_v .== gt) / length(gt)
-
-        # Mitigation: kNN density. k=8 keeps the kNN ball inside the
-        # patch bodies (~100-150 nm thick); larger k spills into background.
-        cfg_k = MRFDensityClusterConfig(per_dataset = false,
-                                        density_estimator = :knn,
-                                        density_k = 8)
-        out_k, _ = cluster(smld, cfg_k)
-        regime_k = out_k.metadata["mrf_regime_per_emitter"]::Vector{Int}
-        pred_k = [r == 2 ? 2 : 1 for r in regime_k]
-        acc_k = count(pred_k .== gt) / length(gt)
-
-        # Headline floor: kNN must clear 90% accuracy on this synthetic.
-        @test acc_k >= 0.90
-        # kNN must outperform Voronoi by a meaningful margin (validates the
-        # mitigation isn't a wash). +5pp is a conservative lower bound;
-        # full synthetic shows +9pp; this mini synthetic shows ~7-8pp.
-        @test acc_k > acc_v + 0.05
+    @testset "calibrate_regime_thresholds warns on an empty regime" begin
+        we = SMLMClustering._warn_empty_regimes
+        @test (@test_logs we([1.0], 2)) == Int[]
+        @test (@test_logs we([1.0, 2.0], 3)) == Int[]
+        @test (@test_logs (:warn, r"regime\(s\) \[2\] of 2") we([Inf], 2)) == [2]
+        @test (@test_logs (:warn, r"regime\(s\) \[1\] of 2") we([-Inf], 2)) == [1]
+        @test (@test_logs (:warn, r"regime\(s\) \[2\] of 3") we([1.0, 1.0], 3)) == [2]
+        @test (@test_logs (:warn, r"regime\(s\) \[1, 3\] of 3") we([-Inf, Inf], 3)) == [1, 3]
+        @test (@test_logs (:warn,) we([-Inf, -Inf], 3)) == [1, 2]
+        # The exported function warns: 30 uniform points fitted with four regimes leave
+        # regime 2 empty (two equal thresholds).
+        rng = Xoshiro(1)
+        smld30 = _make_2d_smld([(rand(rng), rand(rng), 1) for _ in 1:30])
+        thr = @test_logs (:warn, r"regime\(s\) \[2\] of 4") calibrate_regime_thresholds(smld30; n_regimes = 4)
+        @test length(thr) == 3 && thr[1] == thr[2] && thr[2] < thr[3]
     end
-    end  # SMLM_TEST_FULL
 
 end

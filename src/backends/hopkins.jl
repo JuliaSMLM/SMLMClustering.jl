@@ -20,7 +20,7 @@
 
 """
     HopkinsConfig(; n_samples=20, random_repeats=1, seed=nothing,
-                    use_3d=false, per_dataset=true)
+                    use_3d=false, per_dataset=true, region=nothing)
 
 Configuration for the Hopkins-statistic spatial-randomness test.
 
@@ -52,9 +52,21 @@ Repeats are averaged.
   bounding box makes data that is uniform inside a non-convex boundary read as
   *falsely* clustered. Options: `nothing` → the data bounding box (default); a
   polygon `Vector{NTuple{2,Float64}}` → references are rejection-sampled inside it;
-  `:metadata` → use the polygon at `smld.metadata["edge_outer_polygon"]` (written
-  by `classify_emitters` — the pipeline channel); `Dict(dataset_id => polygon)` →
+  a multi-cell mask `Vector{CellPolygon}` → inside its cells (outside their holes);
+  `:metadata` → the mask at `smld.metadata["edge_cells"]`, or failing that the
+  polygon at `smld.metadata["edge_outer_polygon"]` (both written by
+  `classify_emitters` — the pipeline channel); `Dict(dataset_id => polygon)` →
   one polygon per dataset (`per_dataset = true`). Incompatible with `use_3d = true`.
+  Every polygon and ring needs at least 3 finite vertices, and whenever a group is
+  sampled (one too small returns `NaN` first) the region's bounding box and the data
+  must together meet the coordinate rule of [`cluster_statistics`](@ref) (finite, at
+  most 1e150 from the middle of their range on each axis); otherwise `ArgumentError`.
+  Reference points are drawn and tested in the data's own coordinates, so their
+  precision is that of the coordinates (for lengths above the lower limit of about
+  1e-150 µm in [`cluster`](@ref)): a point within rounding of a region edge
+  can be admitted or rejected depending on the polygon's vertex order, and a group
+  or region smaller than about 1e-14 of its distance from zero is sampled coarsely
+  or not at all (`NaN`).
 
 # Interpretation
 - `H ≈ 0.5`: data is consistent with uniform spatial randomness (Poisson)
@@ -132,6 +144,15 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
             hi[k] = maximum(col)
         end
     end
+    # Reference points come from [lo, hi] and data points from the data's own range,
+    # so both together must meet the coordinate rule (a region far larger than the
+    # data would otherwise put query points out of range).
+    if use_region
+        all(k -> _coords_ok((lo[k], hi[k], minimum(view(X, k, :)), maximum(view(X, k, :)))), 1:d) ||
+            throw(ArgumentError(
+                "HopkinsConfig.region: the region's bounding box and the data must together be " *
+                "finite and at most 1e150 from the middle of their range on each axis."))
+    end
     extent = hi .- lo
     # Degenerate envelope (zero-extent bbox, or zero-area polygon bbox): uniform
     # sampling is undefined. Return NaN — callers can interpret.
@@ -141,20 +162,20 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
     # hang; on exhaustion the group's H is NaN.
     max_attempts = use_region ? 1000 : 1
 
-    tree = KDTree(X)
+    tree = _kdtree(X)
     Hs = Vector{Float64}(undef, repeats)
 
     # Workspace for sampling n_samples indices without replacement via partial
     # Fisher-Yates. Allocated once per group.
     workspace = collect(1:n)
+    u = Vector{Float64}(undef, n_samples)    # reference-to-data distances
+    w = Vector{Float64}(undef, n_samples)    # data-to-data distances
 
     for r in 1:repeats
-        u_sum = 0.0
-        w_sum = 0.0
 
         # 1. Reference points: uniform in the envelope; NN to data. In region mode,
         # reject samples that fall outside the polygon.
-        for _ in 1:n_samples
+        for i in 1:n_samples
             ref = Vector{Float64}(undef, d)
             if use_region
                 placed = false
@@ -173,7 +194,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
                 end
             end
             _, dists = NearestNeighbors.knn(tree, ref, 1, true)
-            u_sum += dists[1]^d
+            u[i] = dists[1]
         end
 
         # 2. Sampled real points: drawn without replacement via partial
@@ -189,14 +210,36 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
             # k=2 because the nearest neighbor of a data point in its own tree
             # is itself (distance 0); we want the second-nearest.
             _, dists = NearestNeighbors.knn(tree, Vector(pt), 2, true)
-            w_sum += dists[2]^d
+            w[k] = dists[2]
         end
 
-        denom = u_sum + w_sum
-        Hs[r] = denom == 0.0 ? NaN : u_sum / denom
+        Hs[r] = _hopkins_ratio(u, w, d)
     end
 
     return sum(Hs) / repeats
+end
+
+# H = Σu^d / (Σu^d + Σw^d), NaN when every distance is zero. Each distance is first
+# scaled by the power of two that brings the largest one into [1, 2), so the d-th
+# powers cannot overflow anywhere in the coordinate rule (3D cubes overflowed from
+# about 1e102). The scaling is exact for every term above the subnormal range, so H
+# is the unscaled ratio for ordinary data; only terms below 2^-1022 of the largest
+# lose digits, which can matter only when H itself is below about 1e-300.
+function _hopkins_ratio(u::Vector{Float64}, w::Vector{Float64}, d::Int)
+    m = max(maximum(u), maximum(w))
+    (isfinite(m) && m > 0) || return NaN
+    k = exponent(m)
+    # x * 2^-k, correctly rounded; two exact steps when 2^-k itself would overflow.
+    scale(x) = k >= -1022 ? x * 2.0^-k : (x * 2.0^1022) * 2.0^(-k - 1022)
+    u_sum = 0.0
+    for x in u
+        u_sum += scale(x)^d
+    end
+    w_sum = 0.0
+    for x in w
+        w_sum += scale(x)^d
+    end
+    return u_sum / (u_sum + w_sum)
 end
 
 # Validate a Hopkins region polygon.
@@ -205,6 +248,15 @@ function _check_hopkins_polygon(p::Vector{NTuple{2,Float64}})
         throw(ArgumentError("HopkinsConfig.region polygon needs ≥ 3 vertices (got $(length(p)))"))
     all(t -> isfinite(t[1]) && isfinite(t[2]), p) ||
         throw(ArgumentError("HopkinsConfig.region polygon has non-finite vertices"))
+    return nothing
+end
+
+# Validate a Hopkins multi-cell region: every outer ring and hole as a polygon.
+function _check_hopkins_cells(cells::Vector{CellPolygon})
+    for c in cells
+        _check_hopkins_polygon(c.outer)
+        foreach(_check_hopkins_polygon, c.holes)
+    end
     return nothing
 end
 
@@ -219,6 +271,7 @@ function _resolve_hopkins_regions(smld::SMLMData.BasicSMLD, cfg::HopkinsConfig, 
         # Prefer the published multi-cell mask; fall back to the single dominant-cell polygon.
         cells = get(smld.metadata, "edge_cells", nothing)
         if cells isa Vector{CellPolygon} && !isempty(cells)
+            _check_hopkins_cells(cells)
             return T[cells for _ in 1:ng]
         end
         poly = get(smld.metadata, "edge_outer_polygon", nothing)
@@ -232,6 +285,7 @@ function _resolve_hopkins_regions(smld::SMLMData.BasicSMLD, cfg::HopkinsConfig, 
         return T[poly for _ in 1:ng]
     elseif r isa Vector{CellPolygon}
         isempty(r) && throw(ArgumentError("HopkinsConfig.region MultiCellMask is empty"))
+        _check_hopkins_cells(r)
         return T[r for _ in 1:ng]
     elseif r isa Vector{NTuple{2,Float64}}
         _check_hopkins_polygon(r)

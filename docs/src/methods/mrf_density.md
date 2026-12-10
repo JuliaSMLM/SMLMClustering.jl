@@ -176,9 +176,23 @@ cfg = MRFDensityClusterConfig(
 returns the `(means, vars, weights)` NamedTuple in log-density space, ready to
 pass as `regime_gaussians`. `calibrate_regime_thresholds(smld; n_regimes=2,
 density_estimator=:knn, density_k=20)` is a thin wrapper that returns instead a
-`Vector{Float64}` of length `n_regimes - 1` (the analytic Bayes decision
-boundaries between consecutive components, midpoint fallback when the
-discriminant is negative), ready to pass as `regime_thresholds`.
+`Vector{Float64}` of length `n_regimes - 1`, ready to pass as
+`regime_thresholds`: analytic Bayes decision boundaries between consecutive
+components along the upper envelope of their weighted densities, each regime one
+interval of log-density in mean order. A boundary can lie outside the two means.
+Every non-empty regime contains points where its component has the highest
+weighted density among the components the rules keep. A component the rules
+remove gets an empty regime; for the first or last regime that makes a threshold
+`-Inf` or `Inf`. With equal variances the thresholds are exactly the Bayes
+classifier; with unequal variances they are an interval approximation to it. The
+rules are stated once, in the [`calibrate_regime_thresholds`](@ref) docstring.
+
+Before 0.4.4 a sign error in the log-variance term moved every threshold off the
+Bayes boundary whenever the two variances differed, so localizations near it fell
+in the wrong hard regime. A boundary outside the two means, and a pair of components
+that never cross, were given the midpoint of the means instead; at 3 or more
+regimes that could leave the thresholds unsorted or give a regime to a component
+that never wins.
 
 ## Output & interpretation
 
@@ -258,10 +272,15 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   provides no 3D Voronoi). Use `DBSCANConfig` or `HierarchicalConfig` for 3D.
 - **Groups with fewer than 3 points** are tagged all-noise (too small to
   tessellate) and recorded as `λ = NaN`, means `= NaN`.
-- **Exact-duplicate `(x, y)` coordinates** raise `ArgumentError` only when a Voronoi
+- **Exact-duplicate `(x, y)` coordinates** (compared after conversion to
+  `Float64`, as are the checks below) raise `ArgumentError` only when a Voronoi
   tessellation is actually built — i.e. `density_estimator = :voronoi` or
   `graph_kind = :delaunay`. With `density_estimator = :knn` *and* `graph_kind = :knn`,
-  no Voronoi guard runs and duplicates are not rejected.
+  no Voronoi guard runs and duplicates are not rejected. The same tessellation
+  also raises `ArgumentError` for a group of 3 or more points that lie on a
+  straight line or closer to one than about
+  1e-8 to 1e-7 of their span, or have coordinates out of range (see
+  `VoronoiConfig`).
 - **Per-dataset GMM fit.** With `per_dataset=true` each dataset is fit and
   clustered independently; `(dataset, id)` uniquely identifies a cluster.
 - **GMM-failure fallback.** If the EM fit collapses (variance collapse,

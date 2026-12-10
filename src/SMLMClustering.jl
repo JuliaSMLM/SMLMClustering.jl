@@ -27,6 +27,7 @@ using SMLMData
 using Clustering
 using Distances
 using DelaunayTriangulation
+import AdaptivePredicates
 using NearestNeighbors
 using Random
 

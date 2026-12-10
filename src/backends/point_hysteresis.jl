@@ -162,7 +162,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::PointHysteresisConfig;
         if k_use < 1 || n < cfg.min_points
             continue
         end
-        tree = NearestNeighbors.KDTree(X)
+        tree = _kdtree(X)
 
         local_seed = falses(n)
         local_support = falses(n)
