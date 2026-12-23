@@ -349,6 +349,45 @@ function _sigma_eff(emitters::AbstractVector{<:SMLMData.AbstractEmitter}, use_3d
     return s
 end
 
+# The neighbor graph for one labeling call: only the pairs active at (σ_eff, nsigma),
+# not every pair within max_radius. Each point is searched to the radius its own σ_eff
+# sets, 2·nsigma·σ_eff[i], and keeps the neighbors no less precise than itself; so a
+# pair is found from its less precise point, and one badly fitted localization costs
+# one wide search instead of widening the search of every point.
+function _active_pairs_graph(X::Matrix{Float64}, σ_eff::Vector{Float64}, nsigma::Float64,
+                             max_radius::Float64)
+    n = size(X, 2)
+    tree = _kdtree(X)
+    found = Vector{Vector{Tuple{Int,Float64}}}(undef, n)
+    @threads for i in 1:n
+        σi = σ_eff[i]
+        # A pair is active only if its less precise point has σ_eff > 0.
+        σi > 0 || (found[i] = Tuple{Int,Float64}[]; continue)
+        # The 1e-9 covers rounding between this radius and the threshold below.
+        near = NearestNeighbors.inrange(tree, view(X, :, i), 2 * nsigma * σi * (1 + 1e-9))
+        keep = Tuple{Int,Float64}[]
+        for j in near
+            (σ_eff[j] < σi || (σ_eff[j] == σi && j < i)) || continue
+            d = sqrt(sum(abs2(X[k, i] - X[k, j]) for k in axes(X, 1)))
+            d < nsigma * (σi + σ_eff[j]) && push!(keep, (j, d))
+        end
+        found[i] = keep
+    end
+    degree = zeros(Int, n)
+    for i in 1:n, (j, _) in found[i]
+        degree[i] += 1; degree[j] += 1
+    end
+    offsets = cumsum([1; degree])
+    neighbors = Vector{Int}(undef, offsets[end] - 1)
+    dists = Vector{Float64}(undef, offsets[end] - 1)
+    next = offsets[1:n]
+    for i in 1:n, (j, d) in found[i]
+        neighbors[next[i]] = j; dists[next[i]] = d; next[i] += 1
+        neighbors[next[j]] = i; dists[next[j]] = d; next[j] += 1
+    end
+    return PrecisionNeighborGraph(n, offsets, neighbors, dists, max_radius, size(X, 1))
+end
+
 function cluster(smld::SMLMData.BasicSMLD, cfg::PrecisionDBSCANConfig)
     t0 = time_ns()
     # Non-mutating: labels go onto a fresh copy, not the caller's input.
@@ -368,12 +407,14 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::PrecisionDBSCANConfig)
         sub = view(smld.emitters, idxs)
         coords = _coords_matrix(sub, cfg.use_3d)
         σ_eff = _sigma_eff(sub, cfg.use_3d)
-        # Build the cache exactly large enough for this call's threshold, then label.
+        any(isnan, σ_eff) &&
+            throw(ArgumentError("PrecisionDBSCANConfig: a localization precision is NaN; " *
+                                "remove those localizations first."))
         max_radius = cfg.nsigma * 2 * maximum(σ_eff)
         max_radius > 0 ||
             throw(ArgumentError("PrecisionDBSCANConfig: all localization precisions are zero; " *
                                 "cannot form a precision-weighted neighborhood."))
-        g = build_precision_neighbor_graph(coords, max_radius)
+        g = _active_pairs_graph(coords, σ_eff, cfg.nsigma, max_radius)
         labels = precision_dbscan_labels(g, σ_eff, cfg.nsigma;
                                          min_points = cfg.min_points, check_superset = true)
 

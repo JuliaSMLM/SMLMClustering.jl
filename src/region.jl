@@ -95,16 +95,24 @@ function _split_simple(loop::AbstractVector{NTuple{2,Float64}})
     return subs
 end
 
-# Robust nesting test: ring `a` is inside ring `b` when the MAJORITY of a's
-# vertices fall inside b. A majority vote (not a single vertex) tolerates the
-# shared pinch vertices that sit on b's boundary after a figure-8 split.
-function _ring_in_ring(a::AbstractVector{NTuple{2,Float64}},
-                       b::AbstractVector{NTuple{2,Float64}})
-    inside = 0
-    @inbounds for v in a
-        _point_in_polygon(v[1], v[2], b) && (inside += 1)
+# A point strictly inside a simple ring: on the horizontal line midway across the
+# widest gap between vertex heights (so through no vertex), the middle of the widest
+# stretch inside the ring. Nesting is tested with it and not with vertices, which can
+# lie on the other ring where a void touches an outline.
+function _interior_point(ring::Vector{NTuple{2,Float64}})
+    ys = sort!(unique(last.(ring)))
+    k = argmax(diff(ys))
+    y = ys[k] / 2 + ys[k + 1] / 2
+    y < ys[k + 1] || (y = ys[k])          # adjacent floating-point heights: no value between
+    xs = Float64[]
+    n = length(ring)
+    for i in 1:n
+        (x1, y1), (x2, y2) = ring[i], ring[i == n ? 1 : i + 1]
+        (y1 > y) != (y2 > y) && push!(xs, (x2 - x1) * (y - y1) / (y2 - y1) + x1)
     end
-    return inside > length(a) ÷ 2
+    sort!(xs)
+    i = argmax(i -> xs[i + 1] - xs[i], 1:2:(length(xs) - 1))
+    return (xs[i] / 2 + xs[i + 1] / 2, y)
 end
 
 """
@@ -114,14 +122,15 @@ Assemble a [`MultiCellMask`](@ref) from raw alpha-shape boundary `loops` (closed
 vertex rings):
 
 1. **Split** each loop into simple sub-rings at self-touch / shared vertices.
-2. **Nest** by depth (how many other rings contain it): even depth ⇒ a cell
-   outer, odd depth ⇒ an internal region (a real void *or* a pinch-enclosed
-   region).
+2. **Nest** by depth (how many other rings contain it; rings may touch but not
+   cross): even depth ⇒ a cell outer, odd depth ⇒ an internal region (a real void
+   *or* a pinch-enclosed region).
 3. **Group** each cell outer with the internal regions directly inside it — only
    when `keep_internal = true`; otherwise cells are solid (`holes` empty). With
    `min_hole_frac > 0`, holes smaller than `min_hole_frac × (that cell's outer area)`
    are dropped (filled back into the interior), so only real voids above that scale
    survive — sub-cell texture such as inter-cluster gaps no longer fragments the cell.
+   Whatever lies inside a filled region is part of the cell around it, not a cell.
 4. **Drop debris**: remove any cell whose outer area is below
    `min_cell_frac × (largest cell area)`; `min_cell_frac = 0` keeps everything.
 
@@ -148,29 +157,30 @@ function build_mask(loops::AbstractVector; keep_internal::Bool = false,
     end
     isempty(simple) && return CellPolygon[]
     n = length(simple)
-    depth = zeros(Int, n)
-    for i in 1:n
-        @inbounds for j in 1:n
-            i == j && continue
-            _ring_in_ring(simple[i], simple[j]) && (depth[i] += 1)
+    area = _ring_area.(simple)
+    inner = _interior_point.(simple)
+    # The rings that ring i lies inside.
+    around = [[j for j in 1:n if area[i] < area[j] && _point_in_polygon(inner[i]..., simple[j])]
+              for i in 1:n]
+    depth = length.(around)
+    # Holes below min_hole_frac × their cell's outer area are filled: this separates real
+    # internal voids (kept) from sub-cell texture like inter-cluster gaps carved by the
+    # adaptive α-shape. Without keep_internal every hole is filled.
+    kept_holes = [Int[] for _ in 1:n]
+    filled = falses(n)
+    for j in 1:n
+        isodd(depth[j]) || continue
+        k = findfirst(i -> depth[i] == depth[j] - 1, around[j])
+        if k !== nothing && keep_internal && area[j] >= min_hole_frac * area[around[j][k]]
+            push!(kept_holes[around[j][k]], j)
+        else
+            filled[j] = true
         end
     end
     cells = CellPolygon[]
     for i in 1:n
-        iseven(depth[i]) || continue
-        hs = Vector{Vector{NTuple{2,Float64}}}()
-        if keep_internal
-            # Drop holes below min_hole_frac × this cell's outer area: separates
-            # real internal voids (kept) from sub-cell texture like inter-cluster
-            # gaps carved by the adaptive α-shape (filled → absorbed into interior).
-            hole_thr = min_hole_frac > 0 ? min_hole_frac * _ring_area(simple[i]) : 0.0
-            for j in 1:n
-                depth[j] == depth[i] + 1 || continue
-                _ring_in_ring(simple[j], simple[i]) || continue
-                _ring_area(simple[j]) >= hole_thr && push!(hs, simple[j])
-            end
-        end
-        push!(cells, CellPolygon(simple[i], hs))
+        (iseven(depth[i]) && !any(j -> filled[j], around[i])) || continue
+        push!(cells, CellPolygon(simple[i], simple[kept_holes[i]]))
     end
     isempty(cells) && return cells
     maxa = maximum(_ring_area(c.outer) for c in cells)
@@ -186,20 +196,26 @@ end
     in_region(x, y, mask::MultiCellMask) -> Bool
 
 True when `(x, y)` lies in any cell of `mask`: inside a cell's outer ring and not
-inside one of that cell's holes.
+inside one of that cell's holes. A point on a ring belongs to the cell: the rings run
+through emitters, which are part of the cell they outline.
 """
 function in_region(x::Real, y::Real, mask::AbstractVector{CellPolygon})
-    xf = Float64(x); yf = Float64(y)
-    @inbounds for cell in mask
-        _point_in_polygon(xf, yf, cell.outer) || continue
-        inhole = false
-        for h in cell.holes
-            if _point_in_polygon(xf, yf, h)
-                inhole = true
-                break
-            end
+    p = (Float64(x), Float64(y))
+    return any(mask) do cell
+        _on_ring(p, cell.outer) || any(h -> _on_ring(p, h), cell.holes) ||
+            (_point_in_polygon(p..., cell.outer) && !any(h -> _point_in_polygon(p..., h), cell.holes))
+    end
+end
+
+# Whether p lies exactly on an edge of the ring (ray casting answers either way there).
+function _on_ring(p::NTuple{2,Float64}, ring::Vector{NTuple{2,Float64}})
+    a = ring[end]
+    for b in ring
+        if min(a[1], b[1]) <= p[1] <= max(a[1], b[1]) && min(a[2], b[2]) <= p[2] <= max(a[2], b[2]) &&
+           iszero(AdaptivePredicates.orient2(a, b, p))
+            return true
         end
-        inhole || return true
+        a = b
     end
     return false
 end

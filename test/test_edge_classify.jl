@@ -182,4 +182,155 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         end
     end
 
+    @testset "emitters that outline the mask are in the cell" begin
+        # The mask's vertices are emitters. Rotating the field by 180 degrees (exact in
+        # floating point) keeps the mask, so it must keep every emitter's class.
+        rng = Xoshiro(11)
+        pts = [(6rand(rng) - 3, 6rand(rng) - 3) for _ in 1:4000]
+        filter!(p -> hypot(p...) < 3, pts)
+        x = first.(pts); y = last.(pts)
+        cfg = OuterPolygonConfig(rho_k_thresh = 5.0)
+        a = classify_emitters(x, y, cfg; fov_um = (-5.0, 5.0, -5.0, 5.0))
+        b = classify_emitters(-x, -y, cfg; fov_um = (-5.0, 5.0, -5.0, 5.0))
+        @test a.class == b.class
+        ring = Set(v for c in a.cells for v in c.outer)
+        on = [p in ring for p in pts]
+        @test count(on) > 50
+        @test all(a.class[on] .== :membrane)
+        @test all(a.dist_to_outer_um[on] .== 0)
+        # the public membership test agrees, with holes kept too
+        @test in_region.(x, y, Ref(a.cells)) == in_cell(a)
+        ring_shaped = hypot.(x, y) .> 1
+        u = x[ring_shaped]; v = y[ring_shaped]
+        k = classify_emitters(u, v, OuterPolygonConfig(rho_k_thresh = 5.0, keep_internal = true);
+                              fov_um = (-5.0, 5.0, -5.0, 5.0))
+        @test sum(length(c.holes) for c in k.cells) > 0
+        @test in_region.(u, v, Ref(k.cells)) == in_cell(k)
+    end
+
+    @testset "small clouds, Float32 coordinates and any metadata" begin
+        rng = Xoshiro(12)
+        cfg = OuterPolygonConfig(rho_k_thresh = 0.5, k_list = (5,))
+        x = 5rand(rng, 100); y = 5rand(rng, 100)
+        info = classify_emitters(x, y, cfg; fov_um = (0.0, 5.0, 0.0, 5.0))
+        @test compute_concavity_metric(info, x, y).n_interior == info.n_interior   # fewer than 129
+        x32 = Float32.(x); y32 = Float32.(y)
+        i32 = classify_emitters(x32, y32, cfg; fov_um = (0.0, 5.0, 0.0, 5.0))
+        @test compute_concavity_metric(i32, x32, y32).n_interior == i32.n_interior
+        mktempdir() do dir
+            write_edge_artifacts(joinpath(dir, "a"), i32, x32, y32; condition = "c", cell = "1")
+            @test isfile(joinpath(dir, "a", "manifest.json"))
+            smld = _edge_smld(x, y)
+            smld.metadata["modality"] = :dstorm
+            smld.metadata["transform"] = [1.0 0.0; 0.0 1.0]
+            smld.metadata["note"] = missing
+            out, si = classify_emitters(smld, cfg)
+            write_edge_report(compute_edge_report(out, si); output_dir = joinpath(dir, "b"))
+            params = read(joinpath(dir, "b", "params.json"), String)
+            @test occursin("\"modality\": \"dstorm\"", params)
+            @test occursin("\"note\": null", params)
+            @test isfile(joinpath(dir, "b", "manifest.json"))
+        end
+    end
+
+    # Molecules that each appear several times: parts of the alpha shape meet at points.
+    function _blinking_cell(rng; molecules = 60.0, r = 2.0)
+        pts = NTuple{2,Float64}[]
+        for _ in 1:round(Int, 100molecules)
+            p = (10rand(rng), 10rand(rng))
+            hypot(p[1] - 5, p[2] - 5) < r || continue
+            append!(pts, [(p[1] + 0.01randn(rng), p[2] + 0.01randn(rng)) for _ in 1:5])
+        end
+        append!(pts, [(10rand(rng), 10rand(rng)) for _ in 1:50])
+        return shuffle!(rng, pts)
+    end
+
+    @testset "the mask is the union of the kept triangles, in any input order" begin
+        EC = SMLMClustering.EdgeClassify
+        for seed in 1:4
+            rng = Xoshiro(seed)
+            pts = _blinking_cell(rng)
+            X = [p[k] for k in 1:2, p in pts]
+            tris = EC._delaunay_triangles(X)
+            area(t) = abs(EC._polygon_area([pts[i] for i in t]))
+            covered = sum(area(t) for t in tris if EC._circumradius((pts[i] for i in t)...) <= 0.12)
+            m = build_mask(EC._alpha_shape_loops(X, 0.12); keep_internal = true, min_cell_frac = 0)
+            @test region_area(m) ≈ covered rtol = 1e-10
+            for cfg in (KdeValleyConfig(), OuterPolygonConfig(rho_k_thresh = 50.0))
+                a = classify_emitters(first.(pts), last.(pts), cfg; fov_um = _FOV)
+                q = randperm(rng, length(pts))
+                b = classify_emitters(first.(pts[q]), last.(pts[q]), cfg; fov_um = _FOV)
+                @test b.class == a.class[q]
+                @test region_area(b.cells) ≈ region_area(a.cells) rtol = 1e-12
+                # the loop that holds the published outline is marked, split or not
+                ring = Set(a.cells[1].outer)
+                own = only(l for (l, loop) in enumerate(a.loops) if issubset(ring, Set(loop)))
+                @test a.loop_diagnostics[own].used_in_outer
+            end
+        end
+    end
+
+    @testset "artifact values" begin
+        x, y = _edge_cloud(7; n_cell = 1000, n_noise = 0)
+        for (α, text) in ((Inf, "Inf"), (1e20, "1.0e20"), (450.0, "450"))
+            info = classify_emitters(x, y, OuterPolygonConfig(alpha_nm = α, alpha_adaptive = false,
+                                                              rho_k_thresh = 1.0); fov_um = _FOV)
+            mktempdir() do dir
+                write_edge_artifacts(dir, info, x, y; condition = "c", cell = "1",
+                                     smld_input_meta = Dict("modality" => :dstorm))
+                @test isfile(joinpath(dir, "manifest.json"))
+                @test "# alpha_nm: $text" in readlines(joinpath(dir, "polygon_loops.tsv"))
+            end
+        end
+        mktempdir() do dir            # not a git repository: the state is unknown, not clean
+            @test SMLMClustering.EdgeClassify._git_provenance(dir) == ("", nothing)
+        end
+    end
+
+    @testset "grid coordinates in any order" begin
+        # The diagonal of a square decides which emitter is in the cell here.
+        h = 2.0^-10
+        pts = [(0.0, 0.0), (h, 0.0), (h, h), (0.0, h), (0.0, -h / 4), (h, -h / 4), (256.0, 256.0)]
+        cfg = OuterPolygonConfig(rho_k_thresh = 0.0, core_frac = 0.0, alpha_knn = 1, alpha_scale = 1.0)
+        run(p) = Dict(zip(p, classify_emitters(first.(p), last.(p), cfg; fov_um = (-1.0, 300.0, -1.0, 300.0)).class))
+        @test run(pts) == run(pts[[1, 2, 4, 3, 5, 6, 7]]) == run(reverse(pts))
+    end
+
+    @testset "concavity suspects when the field cuts every side" begin
+        x = [0.0, 1.0, 1.0, 0.0, 0.1]; y = [0.0, 0.0, 1.0, 1.0, 0.5]
+        info = classify_emitters(x, y, OuterPolygonConfig(alpha_nm = Inf, alpha_adaptive = false,
+                                 rho_k_thresh = 0.0, core_frac = 0.0); fov_um = (0.0, 1.0, 0.0, 1.0))
+        rep = compute_concavity_metric(info, x, y; asym_R_nm = 1500.0)
+        @test rep.n_suspect_fov_edge == rep.n_suspect >= 1
+    end
+
+    @testset "parts that touch at points enclose a void" begin
+        # The corners of a square, cut off along its diamond, touch at four points.
+        EC = SMLMClustering.EdgeClassify
+        pts = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0),
+               (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)]
+        corners = [(1, 2, 5), (2, 3, 6), (3, 4, 7), (4, 1, 8)]
+        for q in ([1, 2, 3, 4], [3, 1, 4, 2], [4, 3, 2, 1])
+            loops = EC._boundary_polygons(pts, corners[q])
+            @test EC._polygon_area.(loops) == [4.0, -2.0]
+            @test region_area(build_mask(loops)) == 4
+            @test region_area(build_mask(loops; keep_internal = true)) == 2
+        end
+        # Molecules seen a varying number of times, about 11 on average.
+        rng = Xoshiro(2)
+        x = Float64[]; y = Float64[]; cell = Bool[]
+        for _ in 1:10000
+            p = (10rand(rng), 10rand(rng))
+            hypot(p[1] - 5, p[2] - 5) < 3 || continue
+            for _ in 0:floor(Int, -10log(rand(rng)))
+                push!(x, p[1] + 0.01randn(rng)); push!(y, p[2] + 0.01randn(rng)); push!(cell, true)
+            end
+        end
+        for _ in 1:50
+            push!(x, 10rand(rng)); push!(y, 10rand(rng)); push!(cell, false)
+        end
+        info = classify_emitters(x, y, KdeValleyConfig(); fov_um = _FOV)
+        @test count(in_cell(info) .& cell) > 0.8 * count(cell)
+    end
+
 end

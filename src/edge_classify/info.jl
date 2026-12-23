@@ -66,7 +66,7 @@ back-compat.
 `inside_outer` is geometric membership in the mask (`in_region(cells)`), and
 `dist_to_outer_um` is the distance to the nearest **real** boundary segment
 (`NaN` when not inside). Boundary segments lying on a truncated FOV edge are
-excluded from that distance, so a field-of-view cut is never labeled membrane —
+excluded from that distance (both ends within `fov_trunc_tol_nm` of the edge):
 `membrane` is the band within `membrane_nm` of a real cell edge. `in_cell(info)`
 (`class .!= :outside`) equals `inside_outer`. Read `class` for the answer.
 
@@ -95,7 +95,7 @@ end
     in_cell(info) -> BitVector
 
 Topological cell membership, `== (info.class .!= :outside)`. Equals `inside_outer`
-(both are mask membership via `in_region`).
+(both are mask membership).
 """
 in_cell(info::EdgeClassifyInfo) = info.class .!= :outside
 

@@ -18,14 +18,17 @@ each backend page states the unit of every field.
 
 An SMLD may hold multiple **datasets** (cells, ROIs, acquisitions). By default each
 backend processes datasets independently — see [`per_dataset`](@ref
-"Shared configuration fields") below.
+"Shared configuration fields") below. The exceptions pool all datasets by default:
+[Point hysteresis](@ref "Point hysteresis"), [Local contrast](@ref) and
+`classify_emitters`, which has no per-dataset setting (repeated acquisitions of one
+field share one cell outline; classify different fields one at a time).
 
 ## The three verbs
 
 The three verbs share one calling convention — `verb(smld, cfg) → (smld, info)`,
 dispatched on the concrete config type — but do different things with the result.
 `cluster` writes an **integer instance label** onto `emitter.id`; `classify_emitters`
-leaves `emitter.id` alone and stores a **fixed semantic class** in `metadata`;
+leaves `emitter.id` alone and returns a **fixed semantic class** in `info.class`;
 `cluster_statistics` writes nothing. Because labeling and classification use different
 fields, they **compose** (classify → filter → cluster, or cluster → inspect by
 region) — see *Labeling vs. classification* in the
@@ -50,7 +53,7 @@ returned `smld_out` contains only clustered emitters.
 | `n_clustered` | `Int` | localizations assigned to a cluster (`id > 0`) |
 | `n_noise` | `Int` | noise localizations (`id == 0`) |
 | `n_clusters` | `Int` | number of distinct clusters |
-| `cluster_sizes` | `Vector{Int}` | size of each cluster, indexed by cluster id |
+| `cluster_sizes` | `Vector{Int}` | size of each cluster, in cluster-id order, dataset after dataset |
 | `algorithm` | `Symbol` | `:dbscan`, `:voronoi`, `:hierarchical`, … |
 | `elapsed_s` | `Float64` | wall-clock time of the `cluster` call (s) |
 

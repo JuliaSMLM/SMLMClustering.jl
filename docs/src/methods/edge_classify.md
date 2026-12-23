@@ -44,8 +44,12 @@ config-specific:
 3. **Multi-scale adaptive alpha-shape** — build boundary loops with a per-triangle α (below).
 4. **Multi-cell mask** — group the loops into cells with `build_mask`.
 5. **Per-emitter labeling** — `:interior` inside a cell, `:membrane` within `membrane_nm`
-   of a *real* cell edge (FOV-cut boundary segments are excluded, so a field-of-view cut
-   is never mislabeled membrane), `:outside` otherwise.
+   of a *real* cell edge, `:outside` otherwise. A boundary segment counts as a
+   field-of-view cut, not a cell edge, when both its ends lie within `fov_trunc_tol_nm` of
+   the same truncated side. At the corners of the field, and where localizations are
+   sparse near its border, some segments of a cut miss that rule and get a membrane band;
+   raise `fov_trunc_tol_nm` for sparse data. The mask's vertices are emitters,
+   and they count as inside the cell they outline.
 
 ### Multi-scale adaptive α
 
@@ -58,7 +62,7 @@ circumradius is at most
 
 where `s = alpha_scale`, ``\tilde d_\text{local}(T)`` is the median `alpha_knn`-th
 nearest-neighbor spacing of `T`'s three vertices, ``\tilde d_\text{cell}`` is that
-spacing's per-cell median, and ``\alpha_\text{nm} = alpha_nm``. The **local** term (first
+spacing's median over all gated localizations, and ``\alpha_\text{nm} = alpha_nm``. The **local** term (first
 argument) scales to the local point spacing (∝ 1/√ρ): α shrinks where the cloud is dense —
 carving real concavities — and grows where it is sparse — bridging inter-clump gaps. The
 **conservative envelope** (second argument) caps how far α can grow, rejecting
@@ -67,14 +71,28 @@ to hold a genuinely diffuse cell background together. Because it is a `min`, the
 only *remove* triangles from the local shape, never add bridges. Setting
 `alpha_adaptive = false` uses a single fixed α = `alpha_nm`.
 
+!!! warning "Many localizations per molecule"
+    `alpha_knn` should exceed the number of localizations per molecule. When most molecules
+    have more, the default 5th-neighbor distance is the localization precision and not the
+    spacing of molecules, the triangles between molecules are dropped, and the mask can break
+    into specks: on a simulated cell with exactly 8 localizations per molecule the default
+    keeps 21 to 30 % of the cell's localizations. With a varying number, 11 on average, it
+    keeps 87 to 96 %. No error is raised; an outline much smaller than the cell is the sign.
+    Raise `alpha_knn` (25 keeps over 99 % in both), set `alpha_adaptive = false`, or combine
+    repeated localizations first.
+
 ### Multi-cell mask
+
+The loops are the borders of the empty space around and inside the kept triangles. Parts
+of the shape that touch at a point are connected there, and space they enclose between
+them is a void.
 
 `build_mask` turns the kept loops into a `MultiCellMask` (a `Vector{CellPolygon}`): it
 splits self-touching loops into simple rings, groups outer rings with any enclosed holes
 by nesting parity, drops debris smaller than `min_cell_frac ×` the largest cell's area,
 and orders the cells **largest-first** (so `cells[1]` is the dominant cell). Each
 `CellPolygon` has an `outer` ring plus optional internal `holes`; `keep_internal`
-(default `false`) fills internal voids into solid cells, `true` carves them out. When
+(default `false`) fills internal voids, and anything inside them, into solid cells, `true` carves them out. When
 `keep_internal = true`, `min_hole_frac` (default `0`) drops any hole smaller than
 `min_hole_frac ×` its cell's outer area — a scale gate that keeps genuine internal voids
 while filling sub-cell texture (e.g. inter-cluster gaps on dense cells, which the adaptive
@@ -105,7 +123,7 @@ Fixed multi-K k-NN density gate → multi-scale alpha-shape mask → point-in-re
 | `core_frac` | 0.10 | — | relative-density gate: drop < frac × median (`0` disables) |
 | `core_radius_nm` | 600 | nm | relative-gate neighborhood radius |
 | `alpha_adaptive` | `true` | — | multi-scale α (local carver ∩ per-cell envelope) |
-| `alpha_knn` | 5 | — | k for the adaptive-α length scale |
+| `alpha_knn` | 5 | — | k for the adaptive-α length scale; should exceed the localizations per molecule |
 | `alpha_scale` | 2.0 | — | ×local k-NN (carver) and ×cell-median (envelope) |
 | `keep_internal` | `false` | — | keep internal holes (else solid cells) |
 | `min_cell_frac` | 1/3 | — | drop cells < frac × largest (`0` keeps all) |
@@ -130,9 +148,9 @@ localizations per µm². The bandwidth `σ` is
 the one knob that matters: it is the length scale over which density is averaged — large
 enough to bridge the gaps between the individual blinks of single molecules so a cell reads
 as one continuous dense region, small enough not to smear the cell edge into the background.
-(KDE is used rather than the k-NN density of `OuterPolygonConfig` because a range-query
-estimate stays unbiased at edges and inside clusters — where "distance to the k-th neighbour"
-is skewed — and is memory-safe on very dense clouds.)
+(KDE is used rather than the k-NN density of `OuterPolygonConfig` because its length scale
+is fixed, and a range query is memory-safe on very dense clouds. At a straight cell edge
+the estimate is about half the interior density.)
 
 **2 — Locate the density threshold (the cell mode's left base).** Every localization now
 carries a density value ρ (in locs/µm²). Histogram those densities on a `log10(ρ + 1)` axis —
@@ -171,6 +189,14 @@ bins.) Finally every localization — not just the ones above threshold — is r
 the footprint: a point is kept for the mask iff its bin is occupied or enclosed, which is what
 adds back the interior localizations the density gate had dropped. That surviving subset is
 what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then built on.
+
+!!! warning "Dense data without isolated localizations"
+    The histogram spans the lowest to the highest density present. When no localization is
+    isolated (a region inside a cell, a cell that fills the field, or data already filtered
+    for isolated points), the left base can lie above half the mode's density, and the rim
+    of the cell, where the density is about half, is cut off: 64 % of the outer 100 nm of a
+    simulated disk of 5 µm radius at 3000 localizations per µm². Check the outline, or use
+    `OuterPolygonConfig`.
 
 The defaults (notably `alpha_nm = 600`, vs. the polygon default of 300) are tuned for dSTORM
 membrane data, so a bare `KdeValleyConfig()` is the intended entry point.
@@ -264,7 +290,7 @@ plot_edge_report(report; output_dir = dir)       # extension: the figure series
 
 ## Artifacts (`write_edge_artifacts`)
 
-Written under `<out_dir>/<condition>/<cell>/`. Schemas are stamped in headers /
+Written into the folder given (`leaf`, by convention `<out_dir>/<condition>/<cell>/`). Schemas are stamped in headers /
 `manifest.json`; per-config params are serialized via the `to_dict` trait (only the fields
 that actually ran are recorded).
 

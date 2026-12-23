@@ -184,4 +184,43 @@ _prec_blob(rng, cx, cy, σ, n; dataset = 1) =
         @test_throws ErrorException cluster(smld, PrecisionDBSCANConfig(nsigma = 5.0, use_3d = true))
     end
 
+    @testset "each localization searches the radius of its own precision" begin
+        # Labels against a brute-force graph at mixed precisions, and the memory of a
+        # call in which one localization has a precision 100 times the others'.
+        for seed in 1:5
+            rng = Xoshiro(seed)
+            n = 300
+            X = 3 .* rand(rng, 2, n)
+            σ = 0.01 .+ 0.04 .* rand(rng, n)
+            σ[7] = 0.5
+            em = [Emitter2DFit{Float64}(X[1, i], X[2, i], 1000.0, 10.0, σ[i], σ[i], 50.0, 2.0;
+                                        frame = 1, dataset = 1) for i in 1:n]
+            smld = BasicSMLD(em, IdealCamera(1:64, 1:64, 0.1), 1, 1, Dict{String,Any}())
+            for m in (1, 3, 5)
+                g = build_precision_neighbor_graph(X, 2 * 2 * maximum(σ))
+                ref = precision_dbscan_labels(g, σ, 2.0; min_points = m)
+                sizes = [count(==(k), ref) for k in 1:maximum(ref)]
+                kept = cumsum(sizes .>= m) .* (sizes .>= m)
+                out, _ = cluster(smld, PrecisionDBSCANConfig(nsigma = 2.0, min_points = m))
+                @test [e.id for e in out.emitters] == [l == 0 ? 0 : kept[l] for l in ref]
+            end
+        end
+        rng = Xoshiro(1)
+        pts = [(6rand(rng), 6rand(rng), 1) for _ in 1:4000]
+        smld = _make_prec_smld(pts)
+        cfg = PrecisionDBSCANConfig(nsigma = 3.0)
+        cluster(smld, cfg)
+        usual = @allocated cluster(smld, cfg)
+        smld.emitters[1].σ_x = smld.emitters[1].σ_y = 1.0
+        @test (@allocated cluster(smld, cfg)) < 3 * usual
+        smld.emitters[1].σ_x = NaN
+        @test_throws "is NaN" cluster(smld, cfg)
+        # precisions that are zero or negative
+        em = [Emitter3DFit{Float64}(1.0 + dx, 1.0, 0.0, 1000.0, 10.0, s, s, sz, 50.0, 2.0; frame = 1, dataset = 1)
+              for (dx, s, sz) in ((0.0, 0.02, 0.02), (0.005, 0.01, -0.01), (0.007, 0.0, 0.0))]
+        smld = BasicSMLD(em, IdealCamera(1:64, 1:64, 0.1), 1, 1, Dict{String,Any}())
+        out, _ = cluster(smld, PrecisionDBSCANConfig(nsigma = 1.0, min_points = 2, use_3d = true))
+        @test [e.id for e in out.emitters] == [1, 1, 1]
+    end
+
 end

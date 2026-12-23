@@ -130,6 +130,18 @@ With `per_dataset = true`, a `NaN` group is recorded in
   `region` polygon or cell mask (or `:metadata` to use EdgeClassify's `edge_cells`,
   falling back to `edge_outer_polygon`) to
   sample references inside the actual domain and recover the correct null.
+  !!! warning "Drop the localizations outside the region first"
+      `region` confines only the reference points. The sampled real points come from
+      all of the data, and a few percent of sparse localizations outside the region
+      bring $H$ of a uniform cell down from 0.5 to about 0.25. After
+      `classify_emitters`, which returns every emitter, keep the ones in the cell:
+
+      ```julia
+      smld_out, edge = classify_emitters(smld, KdeValleyConfig())
+      inside = SMLMData.BasicSMLD(smld_out.emitters[in_cell(edge)], smld_out.camera,
+                                  smld_out.n_frames, smld_out.n_datasets, smld_out.metadata)
+      _, info = cluster_statistics(inside, HopkinsConfig(region = :metadata))
+      ```
 - **Sampling variance.** $H$ is a Monte-Carlo estimate: each call draws random
   reference and sample points, so successive runs differ. Raise `random_repeats`
   to average the variance down (linear cost), and set `seed` to make a run

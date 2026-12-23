@@ -66,45 +66,50 @@ function _circumradius(p1, p2, p3)
     return hypot(ux - ax, uy - ay)
 end
 
-function _trace_boundary_loops(boundary_edges::Vector{Tuple{Int,Int}})
-    adj = Dict{Int, Vector{Int}}()
-    for (a, b) in boundary_edges
-        push!(get!(adj, a, Int[]), b)
-        push!(get!(adj, b, Int[]), a)
+# Boundary rings of a set of counterclockwise triangles, as vertex-index rings with the
+# triangles on their left (outlines counterclockwise, the borders of voids clockwise).
+# A directed triangle edge a→b is a boundary edge when no triangle holds b→a. Each ring
+# goes once around one connected piece of the empty space, on its right. Where parts of
+# the set meet at a vertex, the ring turns through the empty wedge it arrived along to
+# the next boundary edge: parts that touch are connected there, and the space they
+# enclose between them is a void. So rings never cross, and they do not depend on the
+# order of the points.
+function _trace_boundary_loops(triangles::Vector{NTuple{3,Int}}, points)
+    sides(t) = ((t[1], t[2]), (t[2], t[3]), (t[3], t[1]))
+    held = Set(e for t in triangles for e in sides(t))
+    out = Dict{Int,Vector{Int}}()                    # vertex → ends of its boundary edges
+    for (a, b) in held
+        (b, a) in held || push!(get!(out, a, Int[]), b)
+    end
+    # Whether v→w1 comes before v→w2, turning counterclockwise from v→u (exact).
+    function before(u, v, w1, w2)
+        o(a, b) = AdaptivePredicates.orient2(points[v], points[a], points[b])
+        half(w) = (s = o(u, w); s > 0 ? 1 : s == 0 ? 2 : 3)
+        h1, h2 = half(w1), half(w2)
+        return h1 != h2 ? h1 < h2 : o(w1, w2) > 0
     end
     used = Set{Tuple{Int,Int}}()
-    edge_key(a, b) = a < b ? (a, b) : (b, a)
     loops = Vector{Vector{Int}}()
-    for (a0, b0) in boundary_edges
-        edge_key(a0, b0) in used && continue
-        loop = Int[a0, b0]
-        push!(used, edge_key(a0, b0))
-        prev, cur = a0, b0
-        closed = false
-        while true
-            nbrs = get(adj, cur, Int[])
-            nxt = 0
-            for v in nbrs
-                v == prev && continue
-                edge_key(cur, v) in used && continue
-                nxt = v; break
-            end
-            if nxt == 0 || nxt == a0
-                if nxt == a0
-                    push!(used, edge_key(cur, a0))
-                    closed = true
-                end
-                break
-            end
-            push!(used, edge_key(cur, nxt))
-            push!(loop, nxt)
-            prev, cur = cur, nxt
+    for t in triangles, e in sides(t)
+        ((e[2], e[1]) in held || e in used) && continue
+        loop = Int[]
+        while !(e in used)
+            push!(used, e)
+            push!(loop, e[1])
+            u, v = e
+            e = (v, reduce((w1, w2) -> before(u, v, w2, w1) ? w2 : w1, out[v]))
         end
-        # Keep only loops that actually closed back to the start; a closed ring
-        # needs ≥3 distinct vertices (stored open, so a triangle has length 3).
-        closed && length(loop) >= 3 && push!(loops, loop)
+        push!(loops, loop)
     end
     return loops
+end
+
+# The rings of the triangles in `kept` as coordinates, largest area first; ties go to
+# the lexicographically smallest vertex, so equal-area loops cannot reorder across runs
+# or Julia versions.
+function _boundary_polygons(points, kept::Vector{NTuple{3,Int}})
+    polys = [[points[v] for v in loop] for loop in _trace_boundary_loops(kept, points)]
+    return sort!(polys; by = p -> (-abs(_polygon_area(p)), minimum(p)), alg = MergeSort)
 end
 
 # Signed shoelace area. A polygon far from zero, relative to its size, is shifted
@@ -127,7 +132,7 @@ end
 Compute alpha-shape boundary loops on a 2×N point matrix `X`. Returns a
 vector of closed-loop vertex sequences, sorted by `abs(polygon_area)`
 descending. The first entry is the outer mosaic boundary; subsequent
-entries are interior / hole / reflection-space loops.
+entries are other parts and the borders of holes.
 """
 function _alpha_shape_loops(X::Matrix{Float64}, alpha_um::Float64)
     n = size(X, 2)
@@ -136,23 +141,9 @@ function _alpha_shape_loops(X::Matrix{Float64}, alpha_um::Float64)
     # Degenerate guard: <3 distinct points (or all-collinear) ⇒ no triangles ⇒
     # empty loops; the caller raises a clean error.
     isempty(triangles) && return Vector{Vector{NTuple{2,Float64}}}()
-    edge_count = Dict{Tuple{Int,Int}, Int}()
-    for (i, j, k) in triangles
-        p1 = points[i]; p2 = points[j]; p3 = points[k]
-        _circumradius(p1, p2, p3) <= alpha_um || continue
-        for (a, b) in ((i, j), (j, k), (k, i))
-            e = a < b ? (a, b) : (b, a)
-            edge_count[e] = get(edge_count, e, 0) + 1
-        end
-    end
-    boundary = Tuple{Int,Int}[(e[1], e[2]) for (e, c) in edge_count if c == 1]
-    loop_idx = _trace_boundary_loops(boundary)
-    polys = [[points[v] for v in idx] for idx in loop_idx]
-    # Descending |area|, tie-broken by the lexicographically smallest vertex so
-    # equal-area loops cannot reorder across runs / Julia versions (loops[1] must
-    # be deterministic — the caller classifies against it).
-    sort!(polys; by = p -> (-abs(_polygon_area(p)), minimum(p)), alg = MergeSort)
-    return polys
+    kept = [t for t in triangles if
+            _circumradius(points[t[1]], points[t[2]], points[t[3]]) <= alpha_um]
+    return _boundary_polygons(points, kept)
 end
 
 # ---- Perpendicular distance to polygon ---------------------------------------
@@ -210,20 +201,9 @@ function _local_alpha_shape_loops(X::Matrix{Float64}, kdist::Vector{Float64},
     points = [(X[1, i], X[2, i]) for i in 1:n]
     triangles = _delaunay_triangles(X)
     isempty(triangles) && return Vector{Vector{NTuple{2,Float64}}}()
-    edge_count = Dict{Tuple{Int,Int}, Int}()
-    for (i, j, k) in triangles
-        a_local = min(scale * _median3(kdist[i], kdist[j], kdist[k]), cap_um)
-        _circumradius(points[i], points[j], points[k]) <= a_local || continue
-        for (a, b) in ((i, j), (j, k), (k, i))
-            e = a < b ? (a, b) : (b, a)
-            edge_count[e] = get(edge_count, e, 0) + 1
-        end
-    end
-    boundary = Tuple{Int,Int}[(e[1], e[2]) for (e, c) in edge_count if c == 1]
-    loop_idx = _trace_boundary_loops(boundary)
-    polys = [[points[v] for v in idx] for idx in loop_idx]
-    sort!(polys; by = p -> (-abs(_polygon_area(p)), minimum(p)), alg = MergeSort)
-    return polys
+    kept = [t for t in triangles if _circumradius(points[t[1]], points[t[2]], points[t[3]]) <=
+            min(scale * _median3(kdist[t[1]], kdist[t[2]], kdist[t[3]]), cap_um)]
+    return _boundary_polygons(points, kept)
 end
 
 # Relative-density gate: of cell indices `idx`, keep those whose neighbor count

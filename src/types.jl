@@ -13,7 +13,8 @@ Each backend defines a concrete subtype (e.g. `DBSCANConfig`,
 `cluster(smld, cfg)` method specialized on it.
 
 # Shared fields (expected on every concrete subtype)
-- `min_points::Int`: minimum points for a valid cluster
+- `min_points::Int`: minimum points for a valid cluster (for `HDBSCANConfig`, the neighbor
+  count of the core distance; its `min_cluster_size` is the minimum size)
 - `use_3d::Bool`: whether the z-coordinate participates in clustering
 - `per_dataset::Bool`: if `true`, cluster within each `dataset` independently
   so that `(dataset, id)` uniquely identifies a cluster across a multi-dataset SMLD
@@ -35,9 +36,12 @@ Secondary output from `cluster()` — summary of a clustering run.
 - `n_clustered::Int`: number of localizations assigned to a cluster (`id > 0`)
 - `n_noise::Int`: number of localizations tagged as noise (`id == 0`)
 - `n_clusters::Int`: number of distinct clusters formed
-- `cluster_sizes::Vector{Int}`: size of each cluster, indexed by cluster id
-  (`cluster_sizes[k]` is the size of cluster `k`); length equals `n_clusters`
-- `algorithm::Symbol`: backend identifier (`:dbscan`, `:hdbscan`, `:voronoi`, `:hierarchical`)
+- `cluster_sizes::Vector{Int}`: size of each cluster, in cluster-id order; length equals
+  `n_clusters`. With `per_dataset = true` the datasets' sizes follow one another in
+  dataset order while ids restart at 1 in each dataset, so `cluster_sizes[k]` is the
+  size of cluster `k` only for a single dataset
+- `algorithm::Symbol`: backend identifier (`:dbscan`, `:precision_dbscan`, `:hdbscan`,
+  `:hierarchical`, `:voronoi`, `:mrf_density`, `:point_hysteresis`)
 - `elapsed_s::Float64`: wall-clock time spent in the `cluster` call, in seconds
 
 # Example

@@ -36,7 +36,7 @@ smld_out, info = cluster(smld, cfg)
 
 info.n_clusters        # number of clusters found
 info.n_noise           # emitters left unclustered (label 0)
-info.cluster_sizes     # size of each cluster, indexed by id
+info.cluster_sizes     # size of each cluster, dataset after dataset
 
 # Read-only spatial statistic: is there clustering tendency at all?
 _, stats = cluster_statistics(smld, HopkinsConfig())
@@ -71,10 +71,10 @@ input's metadata copied, with the published cell mask added under `"edge_cells"`
 
 ```julia
 using Pkg
-Pkg.add("SMLMClustering")          # once registered in the General registry
+Pkg.add("SMLMClustering")
 ```
 
-Until then, install directly from GitHub:
+For the development version:
 
 ```julia
 Pkg.add(url = "https://github.com/JuliaSMLM/SMLMClustering.jl")

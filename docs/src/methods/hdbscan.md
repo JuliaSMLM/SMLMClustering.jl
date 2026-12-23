@@ -62,17 +62,17 @@ d_\text{mreach}(a,b) \;=\; \max\!\bigl(d_\text{core}(a),\; d_\text{core}(b),\;
 \lVert a - b \rVert_2\bigr).
 ```
 
-**3. Minimum spanning tree.** A full $d_\text{mreach}$ graph is $O(n^2)$, so the code
-builds a **sparse $k'$-NN graph** with $k' =$ `knn_graph_k` (clamped to $n-1$), weights
-each edge by $d_\text{mreach}$, and runs **Kruskal's algorithm with union-find** to get
-the MST. Because a $k'$-NN graph can be disconnected when clusters sit far apart, a
-**bridge-repair** step then queries the KD-tree with a progressively doubling $k$ (up to
-$n-1$) to find the cheapest mutual-reachability edge joining two components, adds those
-bridges, and repeats until the tree spans all $n$ points. Only a genuinely
-unbridgeable graph raises an error.
+**3. Minimum spanning tree.** A full $d_\text{mreach}$ graph is $O(n^2)$, so it is
+never built. The tree grows in **Borůvka rounds**: each round adds, for every component,
+its lightest edge to a point outside it. That edge is looked for first among the `knn_graph_k`
+nearest neighbors stored for each point, then by KD-tree searches outside the component
+wherever a lighter edge could still exist. The result is a minimum spanning tree of the
+complete graph for every `knn_graph_k`.
 
-**4. Single-linkage hierarchy.** MST edges are merged in ascending weight; each merge
-is a dendrogram node at density level
+**4. Single-linkage hierarchy.** MST edges are merged in ascending weight, and all edges
+of equal weight at once, so a dendrogram node has two or more branches and the hierarchy
+depends only on the points. Equal weights are common: one point's core distance often sets
+the weight of several edges. Each node sits at density level
 
 ```math
 \lambda \;=\; \frac{1}{d_\text{mreach}}
@@ -80,22 +80,23 @@ is a dendrogram node at density level
 
 (coincident points, $d_\text{mreach}=0$, give $\lambda = \infty$).
 
-**5. Condense by `min_cluster_size`.** Walking the dendrogram from the root, at each
-split with child sizes $n_L, n_R$:
+**5. Condense by `min_cluster_size`.** Walking the dendrogram from the root, count at
+each node the branches with at least `min_cluster_size` points:
 
-- if $n_L \ge$ `min_cluster_size` **and** $n_R \ge$ `min_cluster_size`, the parent
-  *dies* and two child clusters are *born* at this $\lambda$;
-- if only one side is large enough, the small side **falls out** (its points become
-  noise of the parent at this $\lambda$) and the large side continues as the same
-  cluster;
-- if neither side is large enough, the cluster dies and both branches' points are its
-  stable members up to this $\lambda$.
+- with two or more, the cluster *dies* and one child cluster per such branch is *born* at
+  this $\lambda$;
+- with one, the cluster goes on in that branch and the points of the others **fall out**
+  of it at this $\lambda$;
+- with none, the cluster dies.
 
-**6. Stability (persistence).** Each cluster $C$ accumulates, over every fall-out event
-$e$, the density "depth" times the number of points $n_e$ that fell:
+Points that are still in a cluster when it dies are its stable members.
+
+**6. Stability (persistence).** Each cluster $C$ accumulates, over every event $e$
+at which points leave it (its death included), the density "depth" times the number of points
+$n_e$ that leave:
 
 ```math
-S(C) \;=\; \sum_{e \,\in\, \text{fall events of } C}
+S(C) \;=\; \sum_{e \,\in\, \text{events of } C}
 \bigl(\lambda_e - \lambda_\text{birth}(C)\bigr)\, n_e .
 ```
 
@@ -109,7 +110,8 @@ S(C) \;=\; \sum_{e \,\in\, \text{fall events of } C}
   a locally varying `ε`).
 
 Each point is finally assigned to its **deepest selected ancestor** cluster; points
-with no selected ancestor are labelled noise (`id = 0`).
+with no selected ancestor are labelled noise (`id = 0`), and so is the weakly attached
+halo of each selected cluster (`halo_trim_frac`, see the notes below).
 
 ## Configuration
 
@@ -121,15 +123,16 @@ note there are no length parameters in nm or µm (the geometry is set entirely b
 |---|---|---|---|
 | `min_points` | `5` | neighbors (count) | $k$ for the core-distance: distance to the `min_points`-th nearest neighbor. Larger ⇒ more conservative (smoother density, fewer clusters). |
 | `min_cluster_size` | `nothing` → `min_points` | emitters (count) | minimum size of a cluster in the condensed tree. When `nothing`, falls back to `min_points`. Effective value must be ≥ 2. |
-| `knn_graph_k` | `30` | neighbors (count) | width $k'$ of the sparse $k'$-NN graph used as the MST scaffold. If a $k'$ leaves the graph disconnected the backend auto-bridges components (expanding $k$ up to $n-1$); larger $k'$ avoids that repair work. |
+| `knn_graph_k` | `30` | neighbors (count) | nearest neighbors stored per point for building the MST. Affects speed only: the clusters are the same for every value. |
 | `cluster_selection_method` | `:eom` | — | `:eom` (excess of mass; canonical) or `:leaf` (all condensed-tree leaves). |
-| `allow_single_cluster` | `false` | — | when `true`, the root (whole connected mass) is an EOM candidate, so single-blob data returns one cluster instead of zero. Matches the Python `hdbscan` default. |
+| `allow_single_cluster` | `false` | — | when `true`, the root (whole connected mass) is an EOM candidate, so single-blob data returns one cluster instead of zero. No effect with `:leaf`. Matches the Python `hdbscan` default. |
+| `halo_trim_frac` | `0.10` | — | a point that fell out of its cluster individually is kept only if it survived past this fraction of the cluster's $\lambda$-life; `0` keeps the raw HDBSCAN\* labels. In `[0, 1)`. |
 | `use_3d` | `false` | — | cluster in $(x,y,z)$; requires 3D emitters (e.g. `Emitter3DFit`). |
 | `per_dataset` | `true` | — | cluster within each `dataset` index independently; `(dataset, id)` then identifies a cluster across a multi-dataset SMLD. |
 | `remove_unclustered` | `false` | — | drop noise emitters (`id == 0`) from the returned SMLD. |
 
 Validation at dispatch entry: `min_points ≥ 1`, `knn_graph_k ≥ 1`,
-`cluster_selection_method ∈ (:eom, :leaf)`, and the effective `min_cluster_size ≥ 2`
+`cluster_selection_method ∈ (:eom, :leaf)`, `0 ≤ halo_trim_frac < 1`, and the effective `min_cluster_size ≥ 2`
 (otherwise an `ArgumentError`).
 
 ```julia
@@ -144,9 +147,8 @@ labels      = [e.id for e in smld_out.emitters]            # 0 = noise, 1..K
 persistence = smld_out.metadata["hdbscan_cluster_persistence"]   # one per cluster
 birth_λ     = smld_out.metadata["hdbscan_cluster_lambda_birth"]  # one per cluster
 
-# Finer leaf clusters, allow a single whole-data cluster, 3D:
-cfg3 = HDBSCANConfig(min_points = 15, cluster_selection_method = :leaf,
-                     allow_single_cluster = true, use_3d = true)
+# Finer leaf clusters, 3D:
+cfg3 = HDBSCANConfig(min_points = 15, cluster_selection_method = :leaf, use_3d = true)
 smld3, info3 = cluster(smld, cfg3)
 ```
 
@@ -184,22 +186,31 @@ smld3, info3 = cluster(smld, cfg3)
   cluster* in the condensed tree. They default to the same value but tune different
   things — raise `min_points` to smooth density, raise `min_cluster_size` to merge away
   small sub-clusters.
-- **`knn_graph_k` and connectivity.** Too small a $k'$ triggers the bridge-repair path
-  (correct but slower); the doubling search runs up to $k = n-1$, and only a truly
-  unbridgeable graph raises `"cannot bridge components"`. Raise `knn_graph_k` for
-  well-separated multi-cluster data to skip repairs.
+- **`knn_graph_k` is a speed setting.** It changes how much of the spanning tree comes
+  from the stored neighbors and how much from tree searches, not the labels.
+- **Cluster numbers** follow the smallest member coordinates (x first), so the labels are the
+  same for every emitter order.
+- **Before 0.4.5.** Earlier versions dropped a neighbor-graph edge when only the
+  higher-index point listed the other, joined separate components by a nearby edge that
+  was not always the cheapest, split groups at equal distances two branches at a time, and
+  applied the halo trim to sub-clusters that were not selected. Labels then changed with the emitter order, clusters split that the
+  complete graph keeps whole, and points in the middle of a cluster with substructure
+  were returned as noise.
 - **Empty / tiny groups.** A group with `n = 0` yields no clusters; a group with
   $n <$ effective `min_cluster_size` is returned entirely as noise (no error).
 - **Halo trimming (`halo_trim_frac`).** Raw HDBSCAN\* labels *every* point under a
   selected cluster's branch, which lets a diffuse cluster sweep in density-connected
   background far beyond its real extent. By default this backend **trims that halo**:
-  a point that fell out of its cluster near the cluster's birth (weakly attached) is
-  returned as noise, so a cluster's members track its physical extent — the radius
+  a point that fell out of the cluster it is labeled with near that cluster's birth
+  (weakly attached) is returned as noise, so a cluster's members track its physical extent — the radius
   where its density crosses the background level. Set `halo_trim_frac = 0` for the raw,
   un-trimmed HDBSCAN\* labels; raise it to trim more aggressively.
 - **Coincident points.** Duplicate coordinates give $d_\text{mreach} = 0$ and
-  $\lambda = \infty$; these are handled (the merge level is treated as infinite
-  density) rather than erroring, unlike the Voronoi backend's duplicate guard.
+  $\lambda = \infty$ when more than `min_points` points coincide; no error is raised, unlike
+  the Voronoi backend's duplicate guard. Such merges are left out of the stability sum
+  (their term is infinite), so a cluster made only of coincident points has stability 0
+  and `:eom` prefers its parent, and a cluster that lasts to $\lambda = \infty$ is not
+  halo-trimmed.
 - **EOM returns nothing on a single blob.** With the default `:eom` and
   `allow_single_cluster=false`, data that is one tight mass with no real internal
   split yields zero clusters; set `allow_single_cluster=true` to recover the whole mass

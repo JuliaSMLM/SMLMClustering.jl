@@ -61,6 +61,10 @@ Repeats are averaged.
   sampled (one too small returns `NaN` first) the region's bounding box and the data
   must together meet the coordinate rule of [`cluster_statistics`](@ref) (finite, at
   most 1e150 from the middle of their range on each axis); otherwise `ArgumentError`.
+  Only the reference points are confined to the region: the sampled real points come
+  from all of the data, so drop the localizations outside the region first. A few
+  percent of sparse localizations outside a uniform region bring `H` down from 0.5 to
+  about 0.25.
   Reference points are drawn and tested in the data's own coordinates, so their
   precision is that of the coordinates (for lengths above the lower limit of about
   1e-150 µm in [`cluster`](@ref)): a point within rounding of a region edge

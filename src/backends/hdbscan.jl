@@ -19,12 +19,14 @@
 # Algorithm (Campello 2013):
 #   1. Core distances:  d_core(i) = distance to the min_pts-th NN of i.
 #   2. Mutual reach.:   d_mreach(i,j) = max(d_core(i), d_core(j), euclidean(i,j))
-#   3. MST on the complete d_mreach graph. Approximated by sparse k'-NN graph
-#      with k' = knn_graph_k. Errors out if the resulting MST is disconnected.
-#   4. Single-linkage hierarchy from MST.
-#   5. Condense hierarchy: split events with both branches >= min_cluster_size
-#      become parent->subcluster edges in the condensed tree; otherwise the
-#      smaller branch's points "fall out" of the parent at that lambda.
+#   3. MST on the complete d_mreach graph (Borůvka rounds: each point's k' =
+#      knn_graph_k nearest neighbors first, then tree searches).
+#   4. Single-linkage hierarchy from the MST. Edges of equal weight merge at once, so
+#      a node has two or more branches and the hierarchy depends only on the points.
+#      Ties are common: one point's core distance sets the weight of several edges.
+#   5. Condense hierarchy: a node with two or more branches >= min_cluster_size
+#      ends the cluster and starts one per such branch; with one such branch the
+#      cluster goes on in it, and the other points "fall out" at that lambda.
 #   6. Cluster persistence (stability): for each cluster C,
 #        S(C) = Σ_{p falls out of C} (λ_fall(p, C) - λ_birth(C)) * size_at_fall
 #   7. Cluster selection — :eom (default) or :leaf:
@@ -46,9 +48,9 @@ implementation of Campello/Moulavi/Sander 2013.
   produce more conservative clusters.
 - `min_cluster_size::Union{Int,Nothing} = nothing`: minimum cluster size in
   the condensed tree. When `nothing`, defaults to `min_points`.
-- `knn_graph_k::Int = 30`: width `k'` of the sparse k'-NN graph used as the
-  MST scaffold. Must be large enough that the resulting MST is connected;
-  the backend errors out (with a clear message) if `knn_graph_k` is too small.
+- `knn_graph_k::Int = 30`: number of nearest neighbors stored per point for building
+  the minimum spanning tree. It affects speed only: edges beyond them are found by
+  tree search, and the clusters are the same for every value.
 - `cluster_selection_method::Symbol = :eom`: how to pick clusters from the
   condensed tree — `:eom` (excess of mass; the canonical HDBSCAN choice) or
   `:leaf` (return all leaves of the condensed tree, like flat DBSCAN at
@@ -58,9 +60,9 @@ implementation of Campello/Moulavi/Sander 2013.
   that is essentially one tight blob with no internal real splits — the
   canonical EOM rule otherwise returns zero clusters in that case. Default
   matches the Python `hdbscan` package default.
-- `halo_trim_frac::Float64 = 0.10`: halo-trim fraction. A point that fell out of its
-  cluster individually (a transient / halo point) is kept only if it survived past
-  this fraction of the cluster's λ-life; weakly-attached points that peeled off near
+- `halo_trim_frac::Float64 = 0.10`: halo-trim fraction. A point that fell out of the
+  cluster it is labeled with individually (a transient / halo point) is kept only if
+  it survived past this fraction of that cluster's λ-life; weakly-attached points that peeled off near
   the cluster's birth (density-connected background the MST routed onto the cluster's
   side) are dropped to noise. `0` disables trimming (raw condensed-tree labels — every
   point under a selected branch is a member); larger values trim more aggressively.
@@ -100,6 +102,66 @@ Base.@kwdef struct HDBSCANConfig <: AbstractClusterConfig
     remove_unclustered::Bool = false
 end
 
+
+# ----------------------------------------------------------------------------
+# Steps 1-3 of HDBSCAN: a minimum spanning tree of the complete mutual-reachability
+# graph of the columns of X, as n − 1 sorted edges (weight, i, j).
+# ----------------------------------------------------------------------------
+function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::Int)
+    n = size(X, 2)
+    tree = _kdtree(X)
+    # One query per point gives its core distance (the distance to its min_points-th
+    # neighbor, after the point itself at distance 0) and its neighbor list.
+    k = min(max(min_points, knn_graph_k), n - 1)
+    core = Vector{Float64}(undef, n)
+    nbrs = Vector{Vector{Int}}(undef, n)
+    nbr_d = Vector{Vector{Float64}}(undef, n)
+    Threads.@threads for p in 1:n
+        nbrs[p], nbr_d[p] = NearestNeighbors.knn(tree, view(X, :, p), k + 1, true)
+        core[p] = nbr_d[p][min(min_points, n - 1) + 1]
+    end
+    edge(p, j, d) = (max(core[p], core[j], d), minmax(p, j)...)
+
+    # Borůvka: each round adds, for every component, its cheapest edge to another one.
+    # The neighbor lists are read first. Then the tree is searched from each point that
+    # could still have a cheaper edge, outward over the points outside its component,
+    # until their distance, a lower bound on the weight of every edge still unread,
+    # reaches the cheapest edge found so far.
+    mst = Tuple{Float64,Int,Int}[]
+    parent = collect(1:n)
+    sizes = ones(Int, n)
+    best = Vector{Tuple{Float64,Int,Int}}(undef, n)      # by component root
+    bound = [max(core[p], nbr_d[p][end]) for p in 1:n]   # no unlisted edge out of p weighs less
+    while length(mst) < n - 1
+        comp = [_uf_find(parent, p) for p in 1:n]
+        fill!(best, (Inf, 0, 0))
+        for p in 1:n, (j, d) in zip(nbrs[p], nbr_d[p])
+            comp[j] == comp[p] || (best[comp[p]] = min(best[comp[p]], edge(p, j, d)))
+        end
+        for p in 1:n
+            c = comp[p]
+            n_out = n - sizes[c]                         # points outside the component
+            k_out = 2
+            while bound[p] < best[c][1]
+                k_out = min(2k_out, n_out)
+                idxs, dists = NearestNeighbors.knn(tree, view(X, :, p), k_out, true, j -> comp[j] == c)
+                # Components only grow, so the nearest point outside only recedes.
+                bound[p] = max(bound[p], dists[1])
+                for (j, d) in zip(idxs, dists)
+                    best[c] = min(best[c], edge(p, j, d))
+                end
+                (k_out == n_out || dists[end] >= best[c][1]) && break
+            end
+        end
+        for e in sort!([best[c] for c in 1:n if comp[c] == c])
+            _uf_find(parent, e[2]) == _uf_find(parent, e[3]) && continue
+            _uf_union!(parent, sizes, e[2], e[3])
+            push!(mst, e)
+        end
+    end
+    return sort!(mst)
+end
+
 # ----------------------------------------------------------------------------
 # Internal: core HDBSCAN on a coordinate matrix (d × n, in microns by convention,
 # but units pass through algebraically). Returns a NamedTuple with assignments,
@@ -127,314 +189,73 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
                 n_clusters = 0)
     end
 
-    tree = _kdtree(X)
-
-    # --- Step 1: core distances --------------------------------------------
-    k_core = min(min_points, n - 1)
-    core_dists = Vector{Float64}(undef, n)
-    @inbounds for i in 1:n
-        idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), k_core + 1, true)
-        # First entry is self at distance 0; take the (k_core+1)-th = k_core-th NN
-        core_dists[i] = dists[end]
-    end
-
-    # --- Step 2/3: kNN graph with mutual reachability + Kruskal MST --------
-    k_graph = min(knn_graph_k, n - 1)
-    # Generous upper bound on edges; we dedup on the fly.
-    edge_a = Int[]; edge_b = Int[]; edge_w = Float64[]
-    sizehint!(edge_a, n * k_graph); sizehint!(edge_b, n * k_graph); sizehint!(edge_w, n * k_graph)
-    @inbounds for i in 1:n
-        idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), k_graph + 1, true)
-        for jj in 2:length(idxs)  # skip self
-            j = idxs[jj]
-            (i < j) || continue  # canonical orientation, dedup
-            d = dists[jj]
-            mreach = max(core_dists[i], core_dists[j], d)
-            push!(edge_a, i); push!(edge_b, j); push!(edge_w, mreach)
-        end
-    end
-    # Some near-pairs may only appear in one direction's kNN; add the reverse pairs we missed.
-    @inbounds for i in 1:n
-        idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), k_graph + 1, true)
-        for jj in 2:length(idxs)
-            j = idxs[jj]
-            (j < i) || continue
-            # We need to make sure (j, i) is included — but the i-j edge from j's perspective
-            # would already have been added in the previous loop. Skip; symmetry handled above.
-        end
-    end
-    perm = sortperm(edge_w)
-
-    # Union-find for Kruskal
-    uf_parent = collect(1:n)
-    uf_rank   = zeros(Int, n)
-    function uf_find(x::Int)
-        while uf_parent[x] != x
-            uf_parent[x] = uf_parent[uf_parent[x]]
-            x = uf_parent[x]
-        end
-        return x
-    end
-
-    mst_a = Int[]; mst_b = Int[]; mst_w = Float64[]
-    sizehint!(mst_a, n - 1); sizehint!(mst_b, n - 1); sizehint!(mst_w, n - 1)
-    @inbounds for k in perm
-        a = edge_a[k]; b = edge_b[k]
-        ra = uf_find(a); rb = uf_find(b)
-        ra == rb && continue
-        # union by rank
-        if uf_rank[ra] < uf_rank[rb]
-            ra, rb = rb, ra
-        end
-        uf_parent[rb] = ra
-        if uf_rank[ra] == uf_rank[rb]; uf_rank[ra] += 1; end
-        push!(mst_a, a); push!(mst_b, b); push!(mst_w, edge_w[k])
-        length(mst_a) == n - 1 && break
-    end
-    # The kNN-graph approximation can leave the MST disconnected when
-    # clusters are far apart. Repair by finding cross-component bridges:
-    # for each point still in a multi-component state, query KDTree with
-    # progressively larger k until we see a point in a different component.
-    # Add the smallest such bridge per component, repeat until connected.
-    while length(mst_a) < n - 1
-        comp_id = [uf_find(i) for i in 1:n]
-        bridges_a = Int[]; bridges_b = Int[]; bridges_w = Float64[]
-        @inbounds for p in 1:n
-            cp = comp_id[p]
-            k_try = max(knn_graph_k, 2)
-            found_b = 0; found_w = Inf
-            while true
-                k_use = min(k_try + 1, n)
-                idxs, dists = NearestNeighbors.knn(tree, view(X, :, p), k_use, true)
-                for jj in 2:length(idxs)
-                    j = idxs[jj]
-                    if comp_id[j] != cp
-                        d = dists[jj]
-                        mreach = max(core_dists[p], core_dists[j], d)
-                        if mreach < found_w
-                            found_b = j; found_w = mreach
-                        end
-                        @goto next_point
-                    end
-                end
-                k_try == n - 1 && break
-                k_try = min(k_try * 2, n - 1)
-            end
-            @label next_point
-            if found_b > 0
-                push!(bridges_a, p); push!(bridges_b, found_b); push!(bridges_w, found_w)
-            end
-        end
-        isempty(bridges_a) && error("HDBSCAN: cannot bridge components — graph fundamentally disconnected.")
-        bperm = sortperm(bridges_w)
-        added_any = false
-        @inbounds for k in bperm
-            a = bridges_a[k]; b = bridges_b[k]
-            ra = uf_find(a); rb = uf_find(b)
-            ra == rb && continue
-            if uf_rank[ra] < uf_rank[rb]; ra, rb = rb, ra; end
-            uf_parent[rb] = ra
-            if uf_rank[ra] == uf_rank[rb]; uf_rank[ra] += 1; end
-            push!(mst_a, a); push!(mst_b, b); push!(mst_w, bridges_w[k])
-            added_any = true
-            length(mst_a) == n - 1 && break
-        end
-        added_any || error("HDBSCAN: bridge-step made no progress. Components: $(length(unique(comp_id))).")
-    end
+    # --- Steps 1-3: core distances, mutual reachability, MST ----------------
+    mst = _mreach_mst(X, min_points, knn_graph_k)
 
     # --- Step 4: single-linkage hierarchy ---------------------------------
-    # Sort MST edges ascending (smallest weight first → highest lambda).
-    mst_perm = sortperm(mst_w)
-    n_internal = n - 1
-    h_left   = Vector{Int}(undef, n_internal)
-    h_right  = Vector{Int}(undef, n_internal)
-    h_lambda = Vector{Float64}(undef, n_internal)
-    h_size   = Vector{Int}(undef, n_internal)
-    node_size = ones(Int, 2n - 1)  # leaves 1..n size=1; internal will be filled
-    # Per-component union-find that tracks the current "top node id" for each component.
-    uf2_parent = collect(1:n)
-    uf2_top    = collect(1:n)        # current top tree node id (1..n at start)
-    uf2_rank   = zeros(Int, n)
-    function uf2_find(x::Int)
-        while uf2_parent[x] != x
-            uf2_parent[x] = uf2_parent[uf2_parent[x]]
-            x = uf2_parent[x]
-        end
-        return x
-    end
-    @inbounds for (k, idx) in enumerate(mst_perm)
-        a = mst_a[idx]; b = mst_b[idx]; w = mst_w[idx]
-        ra = uf2_find(a); rb = uf2_find(b)
-        left_id  = uf2_top[ra]
-        right_id = uf2_top[rb]
-        new_id = n + k
-        sz = node_size[left_id] + node_size[right_id]
-        node_size[new_id] = sz
-        h_left[k]   = left_id
-        h_right[k]  = right_id
-        # lambda = 1/d. Guard against d == 0 (coincident points) → ∞.
-        h_lambda[k] = w > 0 ? 1.0 / w : Inf
-        h_size[k]   = sz
-        # union by rank
-        if uf2_rank[ra] < uf2_rank[rb]
-            ra, rb = rb, ra
-        end
-        uf2_parent[rb] = ra
-        uf2_top[ra]    = new_id
-        if uf2_rank[ra] == uf2_rank[rb]; uf2_rank[ra] += 1; end
-    end
-    root_id = n + n_internal  # = 2n - 1
-
-    # --- Step 5: condense hierarchy ---------------------------------------
-    # Walk top-down from root. Maintain mapping from internal-node id to
-    # condensed-cluster id, and emit (parent, child, lambda_fall, child_size)
-    # records for each "fall out" event (both branch-becomes-subcluster and
-    # branch-falls-as-noise cases — the difference is captured in child_size:
-    # >= min_cluster_size means subcluster, == 1 means single-point fall,
-    # in between means a chunk that fell out as a unit).
-    #
-    # Cluster id 1 = root (the trivial whole-data cluster).
-    next_cluster_id = 1
-    # Per-internal-node, the condensed cluster id it belongs to.
-    cluster_of_internal = zeros(Int, n_internal)
-    cluster_of_internal[n_internal] = 1  # root internal node belongs to root cluster
-    cluster_birth_lambda = Float64[0.0]  # cluster 1 (root) birth = 0
-    cluster_parent       = Int[0]        # cluster 1 has no parent
-    cluster_children     = Vector{Vector{Int}}(); push!(cluster_children, Int[])
-
-    # Leaf assignment + per-point fall-out lambda (lambda at which point left
-    # its innermost cluster as an individual — only set if it fell out as
-    # noise; otherwise the point gets the cluster's death lambda set later).
-    point_cluster = ones(Int, n)
-    point_lambda  = zeros(Float64, n)
-    point_fell_individually = falses(n)
-
-    # Condensed-tree records as 4 parallel vectors.
-    ct_parent     = Int[]
-    ct_child      = Int[]   # 0 = single point fall (multiple records, one per point), >0 = sub-cluster id
-    ct_lambda     = Float64[]
-    ct_child_size = Int[]
-
-    # Iterative DFS using an explicit stack to avoid Julia's recursion limit at
-    # 600k points. Each stack frame is a tuple (node_id, current_cluster).
-    stack = Tuple{Int,Int}[]
-    push!(stack, (root_id, 1))
-    # We also need a separate "fall stack" for descend_falling traversals.
-    # To keep one loop, encode mode: (node_id, cluster, lambda_falling) where
-    # lambda_falling >= 0 means "falling" descent; -1.0 means "normal" descent.
-    fall_stack = Tuple{Int,Int,Float64}[]
-
-    # Drop a sub-tree of points into a cluster as either "transient" (they
-    # left the cluster individually while it was still alive) or "stable"
-    # (the cluster died and they were full members up to that moment).
-    # Transient points are noise w.r.t. the cluster; stable ones inherit
-    # the cluster's selected-ancestor label via walk-up.
-    function descend_falling_iter!(start_node::Int, cluster::Int, lambda_fall::Float64;
-                                  transient::Bool)
-        empty!(fall_stack)
-        push!(fall_stack, (start_node, cluster, lambda_fall))
-        while !isempty(fall_stack)
-            (nid, c, lam) = pop!(fall_stack)
-            if nid <= n
-                point_cluster[nid] = c
-                point_lambda[nid]  = lam
-                point_fell_individually[nid] = transient
-                continue
-            end
-            k = nid - n
-            push!(fall_stack, (h_left[k], c, lam))
-            push!(fall_stack, (h_right[k], c, lam))
-        end
+    # Nodes 1..n are the points; node n + k is what MST edge k joins. A component whose
+    # last merge had the same weight hands over its branches instead of becoming one, so
+    # all merges at one distance are one node.
+    branches = Vector{Vector{Int}}(undef, n - 1)
+    node_size = ones(Int, 2n - 1)
+    parent = collect(1:n)
+    sizes = ones(Int, n)
+    top = collect(1:n)                                   # node of each component root
+    for (k, (w, a, b)) in enumerate(mst)
+        ta, tb = top[_uf_find(parent, a)], top[_uf_find(parent, b)]
+        fa, fb = (t > n && mst[t - n][1] == w ? branches[t - n] : [t] for t in (ta, tb))
+        branches[k] = length(fa) < length(fb) ? append!(fb, fa) : append!(fa, fb)
+        node_size[n + k] = node_size[ta] + node_size[tb]
+        _uf_union!(parent, sizes, a, b)
+        top[_uf_find(parent, a)] = n + k
     end
 
-    # Walk top-down. Track each cluster's death lambda so we can set
-    # point_lambda for points that stay until cluster death.
-    cluster_death_lambda = Vector{Float64}()  # 1-indexed, parallel to other cluster_* vecs
-    push!(cluster_death_lambda, 0.0)  # placeholder for root; set later if root ever splits
-
-    while !isempty(stack)
-        (nid, current_cluster) = pop!(stack)
-        if nid <= n
-            point_cluster[nid] = current_cluster
-            # point_lambda left as 0 here; resolved post-walk via cluster death lambda
+    # --- Steps 5-6: condense the hierarchy, stability per cluster ----------
+    # Walk down from the root. Cluster 1 is the root (the trivial whole-data cluster);
+    # children always get larger ids than their parent. Every point adds the λ-life it
+    # spent in a cluster to that cluster's stability; coincident points, which stay to
+    # λ = ∞, add nothing.
+    cluster_birth    = [0.0]
+    cluster_death    = [0.0]
+    cluster_parent   = [0]
+    cluster_children = [Int[]]
+    stability        = [0.0]
+    point_cluster = zeros(Int, n)                        # last cluster the point was in
+    point_fall    = fill(Inf, n)                         # λ at which it left that cluster alive
+    points_below = Int[]
+    function leave!(node, c, lam)
+        push!(points_below, node)
+        while !isempty(points_below)
+            t = pop!(points_below)
+            t > n && (append!(points_below, branches[t - n]); continue)
+            point_cluster[t] = c
+            point_fall[t] = lam
+        end
+    end
+    walk = [(2n - 1, 1)]                                 # (node, cluster)
+    while !isempty(walk)
+        node, c = pop!(walk)
+        lam = 1 / mst[node - n][1]                       # Inf for coincident points
+        big = filter(t -> node_size[t] >= min_cluster_size, branches[node - n])
+        goes_on = length(big) == 1
+        n_leaving = node_size[node] - (goes_on ? node_size[big[1]] : 0)
+        isfinite(lam) && (stability[c] += (lam - cluster_birth[c]) * n_leaving)
+        for t in branches[node - n]
+            node_size[t] >= min_cluster_size || leave!(t, c, goes_on ? lam : Inf)
+        end
+        if goes_on
+            push!(walk, (big[1], c))
             continue
         end
-        k = nid - n
-        cluster_of_internal[k] = current_cluster
-        L  = h_left[k]
-        R  = h_right[k]
-        lam = h_lambda[k]
-        size_L = node_size[L]
-        size_R = node_size[R]
-        if size_L >= min_cluster_size && size_R >= min_cluster_size
-            # Real split — current_cluster dies, two children born.
-            cluster_death_lambda[current_cluster] = lam
-            c_left  = next_cluster_id + 1
-            c_right = next_cluster_id + 2
-            next_cluster_id += 2
-            push!(cluster_birth_lambda, lam)
-            push!(cluster_birth_lambda, lam)
-            push!(cluster_parent, current_cluster)
-            push!(cluster_parent, current_cluster)
-            push!(cluster_children, Int[])
-            push!(cluster_children, Int[])
-            push!(cluster_death_lambda, 0.0)
-            push!(cluster_death_lambda, 0.0)
-            push!(cluster_children[current_cluster], c_left)
-            push!(cluster_children[current_cluster], c_right)
-            # Condensed-tree records: both children fell out of parent at lam.
-            push!(ct_parent, current_cluster); push!(ct_child, c_left);  push!(ct_lambda, lam); push!(ct_child_size, size_L)
-            push!(ct_parent, current_cluster); push!(ct_child, c_right); push!(ct_lambda, lam); push!(ct_child_size, size_R)
-            push!(stack, (L, c_left))
-            push!(stack, (R, c_right))
-        elseif size_L >= min_cluster_size
-            # Right side is too small → transient fall out (cluster still alive).
-            descend_falling_iter!(R, current_cluster, lam; transient = true)
-            push!(ct_parent, current_cluster); push!(ct_child, 0); push!(ct_lambda, lam); push!(ct_child_size, size_R)
-            push!(stack, (L, current_cluster))
-        elseif size_R >= min_cluster_size
-            descend_falling_iter!(L, current_cluster, lam; transient = true)
-            push!(ct_parent, current_cluster); push!(ct_child, 0); push!(ct_lambda, lam); push!(ct_child_size, size_L)
-            push!(stack, (R, current_cluster))
-        else
-            # Both sides too small — cluster dies. Points are stable members up to death.
-            cluster_death_lambda[current_cluster] = lam
-            descend_falling_iter!(L, current_cluster, lam; transient = false)
-            descend_falling_iter!(R, current_cluster, lam; transient = false)
-            push!(ct_parent, current_cluster); push!(ct_child, 0); push!(ct_lambda, lam); push!(ct_child_size, size_L)
-            push!(ct_parent, current_cluster); push!(ct_child, 0); push!(ct_lambda, lam); push!(ct_child_size, size_R)
+        cluster_death[c] = lam
+        for t in big
+            push!(cluster_birth, lam); push!(cluster_death, 0.0); push!(stability, 0.0)
+            push!(cluster_parent, c); push!(cluster_children, Int[])
+            push!(cluster_children[c], length(cluster_birth))
+            push!(walk, (t, length(cluster_birth)))
         end
     end
-
-    # For points whose lambda wasn't set (they stayed in their innermost
-    # cluster until that cluster died at split), set point_lambda to the
-    # cluster's death lambda. If a cluster never died (e.g. a tiny dataset
-    # where root is stable), we leave lambda at 0 — those points contribute
-    # nothing to stability.
-    @inbounds for p in 1:n
-        if !point_fell_individually[p]
-            c = point_cluster[p]
-            point_lambda[p] = cluster_death_lambda[c]
-        end
-    end
-
-    n_total_clusters = next_cluster_id
-    # --- Step 6: stability per cluster ------------------------------------
-    # Use the condensed tree records to credit each parent at the moment its
-    # child fell out, weighted by child_size. This matches the canonical
-    # HDBSCAN formula. Root's birth = 0 means root stability is unbounded
-    # in principle; we exclude root from selection regardless (it's the
-    # trivial whole-data cluster).
-    stability = zeros(Float64, n_total_clusters)
-    @inbounds for k in eachindex(ct_parent)
-        p   = ct_parent[k]
-        lam = ct_lambda[k]
-        sz  = ct_child_size[k]
-        b   = cluster_birth_lambda[p]
-        if isfinite(lam) && isfinite(b)
-            stability[p] += (lam - b) * sz
-        end
-    end
+    n_total_clusters = length(cluster_birth)
 
     # --- Step 7: cluster selection ----------------------------------------
     # Build child-list of clusters (already have cluster_children).
@@ -449,8 +270,7 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
     elseif cluster_selection_method === :eom
         # Walk bottom-up. For each cluster, compare own stability to the
         # sum of its descendants' currently-best stabilities.
-        # Order: process by decreasing cluster id (children get id > parent
-        # by construction — we always birth two children with ids > parent).
+        # Order: process by decreasing cluster id (children get id > parent).
         # Root (id 1) IS included as a selection candidate so that data with
         # one tight blob (no internal sub-splits) returns the whole mass as
         # one cluster instead of an empty result.
@@ -465,10 +285,7 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
                 best_stab[c] = stability[c]
                 is_self_chosen[c] = true
             else
-                child_sum = 0.0
-                for ck in kids
-                    child_sum += best_stab[ck]
-                end
+                child_sum = sum(sort(best_stab[kids]))   # same rounding in any order
                 if stability[c] >= child_sum
                     best_stab[c] = stability[c]
                     is_self_chosen[c] = true
@@ -501,56 +318,32 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
         error("HDBSCANConfig.cluster_selection_method must be :eom or :leaf (got $(cluster_selection_method))")
     end
 
-    # --- Final assignment: each point → its deepest selected ancestor cluster.
-    # Walk up from point_cluster[p] via cluster_parent, taking the first
-    # selected cluster encountered. If none selected, point is noise (id=0).
-    selected_ids = findall(selected)  # original cluster ids 1..n_total_clusters
-    id_map = Dict{Int,Int}()
-    for (k, c) in enumerate(selected_ids)
-        id_map[c] = k
-    end
-
-    # Fraction of a cluster's λ-life a transient (individually-fallen) point must
-    # have survived to count as a member rather than weakly-attached halo. A point
-    # that peeled off near the cluster's birth (≈ density-connected background that
-    # the MST routed onto the cluster's side) is dropped to noise; one that survived
-    # deep into the cluster's life is a genuine edge member and is kept. (GLOSH-style;
-    # a blanket transient→noise rule over-prunes, since a Gaussian cluster sheds most
-    # of its members transiently.)
-    halo_min_life_frac = halo_trim_frac
-
-    assignments = Vector{Int}(undef, n)
-    @inbounds for p in 1:n
-        # Walk up from the point's innermost cluster to find the deepest selected
-        # ancestor. If none selected, the point is noise.
+    # --- Final assignment: each point → its deepest selected ancestor cluster,
+    # or noise (0). Halo trim: a point that left its labeled cluster alive, within the
+    # first halo_trim_frac of that cluster's λ-life, is weakly attached background → noise
+    # (dropping every point that left alive would over-prune: a Gaussian cluster sheds
+    # most of its members that way). A point that left a descendant of the cluster was in
+    # it for all of its λ-life. A cluster held to λ = ∞ by coincident points has no
+    # λ-life to take a fraction of.
+    # Clusters are numbered by their smallest member coordinates, in any emitter order.
+    assignments = zeros(Int, n)
+    ids = Dict{Int,Int}()
+    for p in sortperm(collect(eachcol(X)))
         c = point_cluster[p]
         while c > 0 && !selected[c]
             c = cluster_parent[c]
         end
-        if !(c > 0 && selected[c])
-            assignments[p] = 0
-            continue
-        end
-        # Halo pruning: a transient point that left its cluster very close to the
-        # cluster's birth is weakly attached → noise (see descend_falling_iter!).
-        if point_fell_individually[p]
-            cf    = point_cluster[p]
-            birth = cluster_birth_lambda[cf]
-            death = cluster_death_lambda[cf]
-            if death > birth && (point_lambda[p] - birth) < halo_min_life_frac * (death - birth)
-                assignments[p] = 0
-                continue
-            end
-        end
-        assignments[p] = id_map[c]
+        c > 0 || continue
+        birth, death = cluster_birth[c], cluster_death[c]
+        trimmed = point_cluster[p] == c && isfinite(death) &&
+                  point_fall[p] - birth < halo_trim_frac * (death - birth)
+        trimmed || (assignments[p] = get!(ids, c, length(ids) + 1))
     end
-
-    final_persistence = [stability[c] for c in selected_ids]
-    final_birth       = [cluster_birth_lambda[c] for c in selected_ids]
+    numbered = sort!(collect(keys(ids)); by = c -> ids[c])
     return (assignments = assignments,
-            persistence = final_persistence,
-            lambda_birth = final_birth,
-            n_clusters = length(selected_ids))
+            persistence = stability[numbered],
+            lambda_birth = cluster_birth[numbered],
+            n_clusters = length(numbered))
 end
 
 # ----------------------------------------------------------------------------

@@ -8,7 +8,7 @@ is the public entry; per-config serialization goes through the `to_dict` /
 # ---------- JSON helpers ------------------------------------------------------
 
 function _json_write(io::IO, v; indent::Int=0)
-    if v === nothing
+    if v === nothing || v === missing
         print(io, "null")
     elseif v isa Bool
         print(io, v ? "true" : "false")
@@ -41,7 +41,9 @@ function _json_write(io::IO, v; indent::Int=0)
         n > 0 && print(io, "\n", repeat("  ", indent))
         print(io, "}")
     else
-        throw(ArgumentError("unsupported JSON value type: $(typeof(v))"))
+        # Any other value (a Symbol, a DateTime, a matrix in the SMLD metadata) is
+        # recorded as its text.
+        _json_write_string(io, string(v))
     end
 end
 
@@ -108,7 +110,8 @@ end
 function _write_polygon_loops_tsv(path::AbstractString, info::EdgeClassifyInfo)
     open(path, "w") do io
         println(io, "# schema_version: ", _SCHEMA_VERSION_POLYGON_LOOPS)
-        println(io, "# alpha_nm: ", round(Int, info.config.alpha_nm))
+        α = info.config.alpha_nm
+        println(io, "# alpha_nm: ", round(α) == α && abs(α) < 1e15 ? Int(α) : α)
         println(io, "# loop_count: ", length(info.loops))
         println(io, "loop_id\tvertex_id\tx_um\ty_um")
         for (lid, verts) in enumerate(info.loops)
@@ -140,7 +143,7 @@ function _write_loop_diagnostics_csv(path::AbstractString, info::EdgeClassifyInf
 end
 
 function _git_provenance(repo_root::AbstractString)
-    sha = ""; clean = true
+    sha = ""; clean = nothing              # nothing (null): not a git repository
     try
         sha = strip(read(`git -C $repo_root rev-parse HEAD`, String))
     catch
@@ -150,13 +153,13 @@ function _git_provenance(repo_root::AbstractString)
         s = strip(read(`git -C $repo_root status --porcelain`, String))
         clean = isempty(s)
     catch
-        clean = true
+        clean = nothing
     end
     return sha, clean
 end
 
 function _write_params_json(path::AbstractString, info::EdgeClassifyInfo;
-                            smld_input_meta::Union{Nothing,Dict{String,Any}} = nothing,
+                            smld_input_meta::Union{Nothing,AbstractDict} = nothing,
                             repo_root::AbstractString = pwd())
     sha, clean = _git_provenance(repo_root)
     input_block = smld_input_meta === nothing ?
@@ -222,9 +225,10 @@ are the original coordinates (the info does not retain them). Compute and IO are
 separate: `classify_emitters` does not write artifacts.
 """
 function write_edge_artifacts(leaf::AbstractString, info::EdgeClassifyInfo,
-                              x_um::Vector{Float64}, y_um::Vector{Float64};
+                              x_um::AbstractVector{<:Real}, y_um::AbstractVector{<:Real};
                               condition::AbstractString, cell::AbstractString,
                               smld_input_meta = nothing)
+    x_um = collect(Float64, x_um); y_um = collect(Float64, y_um)
     mkpath(leaf)
     _write_classified_tsv(joinpath(leaf, "classified.tsv"), info, x_um, y_um;
                           condition = condition, cell = cell)

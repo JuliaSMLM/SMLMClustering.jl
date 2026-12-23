@@ -15,6 +15,10 @@ outer polygon boundary; (2) it is not inside an "intracellular void" loop
 (3) its directional asymmetry at `asym_R_nm` is `>= asym_gate`; (4) its local
 density ρ_K(K=128) is `<= rho_lo`.
 
+With `KdeValleyConfig` the loop diagnostics have no density threshold, so `frac_dense`
+is 1 and condition (2) covers every enclosed loop: `intracellular_dense_threshold` has
+no effect there.
+
 `buffer_um` is a diagnostic parameter (default 2.0 µm), not part of the classifier
 config. Coordinates must be valid as for [`classify_emitters`](@ref) (finite, and
 at most 1e150 from the middle of their range on each axis); otherwise
@@ -22,14 +26,15 @@ at most 1e150 from the middle of their range on each axis); otherwise
 """
 function compute_concavity_metric(
     info::EdgeClassifyInfo,
-    x_um::AbstractVector{<:Real},
-    y_um::AbstractVector{<:Real};
+    x_in::AbstractVector{<:Real},
+    y_in::AbstractVector{<:Real};
     buffer_um::Float64 = 2.0,
     asym_R_nm::Float64 = 1000.0,
     asym_gate::Float64 = 0.20,
     rho_lo::Float64 = 200.0,
     intracellular_dense_threshold::Float64 = 0.8,
 )
+    x_um = collect(Float64, x_in); y_um = collect(Float64, y_in)
     n = length(x_um)
     n == info.n_emitters ||
         throw(ArgumentError("x_um/y_um length must match info.n_emitters"))
@@ -54,7 +59,7 @@ function compute_concavity_metric(
     end
     tree = _kdtree(Xorig)
 
-    K_density = 128
+    K_density = min(128, n - 1)            # small clouds: every other point
     rho_all = _knn_K_density(Xorig, K_density, tree)
 
     asym_R_um = asym_R_nm / 1000
@@ -64,22 +69,15 @@ function compute_concavity_metric(
     suspects = Int[]
     suspect_is_fov_edge = Bool[]
 
-    # Boundary = the DOMINANT cell's outer ring (`cells[1].outer`). `dist_to_outer_um`
-    # is the nearest distance across the whole multi-cell mask, so for a multi-cell FOV
-    # this metric is only meaningful for emitters near the dominant cell — it is
-    # documented as a dominant-cell metric (see the docstring).
+    # Boundary = the DOMINANT cell's outer ring, field-of-view cuts included.
     outer = info.cells[1].outer
     no_outer = length(outer)
 
     @inbounds for i in 1:n
         info.class[i] == :interior || continue
-        # Dominant-cell metric: skip interior emitters of any OTHER cell — they'd be
-        # measured against cells[1].outer (the wrong boundary) and `dist_to_outer_um`
-        # (nearest across the whole mask) would not be their cell's distance.
+        # Dominant-cell metric: skip interior emitters of any other cell.
         _point_in_polygon(x_um[i], y_um[i], outer) || continue
-        d_outer = info.dist_to_outer_um[i]
-        isnan(d_outer) && continue
-        d_outer <= buffer_um || continue
+        _dist_to_polygon(x_um[i], y_um[i], outer) <= buffer_um || continue
         in_void = false
         for vp in void_polys
             if _point_in_polygon(x_um[i], y_um[i], vp)
@@ -122,7 +120,10 @@ function compute_concavity_metric(
         avx, avy = outer[best_seg]; bvx, bvy = outer[sj]
         a_in_fov = (fxmin <= avx <= fxmax) && (fymin <= avy <= fymax)
         b_in_fov = (fxmin <= bvx <= fxmax) && (fymin <= bvy <= fymax)
-        is_fov_edge = !(a_in_fov && b_in_fov)
+        # A field-of-view cut by the rule the labeling uses, or an end outside the field.
+        is_fov_edge = !(a_in_fov && b_in_fov) ||
+            _seg_on_fov_edge(outer[best_seg], outer[sj], info.fov_um,
+                             info.config.fov_trunc_tol_nm / 1000, info.truncated_sides)
 
         push!(suspects, i)
         push!(suspect_is_fov_edge, is_fov_edge)
