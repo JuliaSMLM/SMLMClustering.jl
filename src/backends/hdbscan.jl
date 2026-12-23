@@ -102,8 +102,9 @@ end
 
 # ----------------------------------------------------------------------------
 # Steps 1-3 of HDBSCAN: the minimum spanning tree of the complete mutual-reachability
-# graph of the columns of X, as n − 1 sorted edges (weight, distance, two ranks, i, j). knn_graph_k sets how much of the tree is found from the kNN graph and how
-# much by tree search; the result does not depend on it.
+# graph of the columns of X, as n − 1 sorted edges (weight, distance, two ranks, i, j).
+# knn_graph_k sets how much of the tree is found from the kNN graph and how much by tree
+# search; the result does not depend on it.
 # ----------------------------------------------------------------------------
 function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::Int)
     n = size(X, 2)
