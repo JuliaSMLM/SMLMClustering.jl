@@ -63,13 +63,15 @@ d_\text{mreach}(a,b) \;=\; \max\!\bigl(d_\text{core}(a),\; d_\text{core}(b),\;
 ```
 
 **3. Minimum spanning tree.** A full $d_\text{mreach}$ graph is $O(n^2)$, so the code
-builds a **sparse $k'$-NN graph** with $k' =$ `knn_graph_k` (clamped to $n-1$), weights
-each edge by $d_\text{mreach}$, and runs **Kruskal's algorithm with union-find** to get
-the MST. Because a $k'$-NN graph can be disconnected when clusters sit far apart, a
-**bridge-repair** step then queries the KD-tree with a progressively doubling $k$ (up to
-$n-1$) to find the cheapest mutual-reachability edge joining two components, adds those
-bridges, and repeats until the tree spans all $n$ points. Only a genuinely
-unbridgeable graph raises an error.
+starts from a **sparse $k'$-NN graph**, $k' =$ `knn_graph_k` (at least `min_points`,
+at most $n-1$), which links two points when either is among the other's $k'$ nearest.
+**Kruskal's algorithm** accepts the graph's edges in ascending weight as long as no
+pair missing from the graph could be lighter: a missing pair weighs at least the
+$k'$-th neighbor distance of both its points. The components that remain are joined by
+**Borůvka steps**, each of which searches the KD-tree for every component's cheapest
+edge to a point outside it. The result is a minimum spanning tree of the complete
+graph for every `knn_graph_k`. Edges of equal $d_\text{mreach}$ are taken in order of
+their plain distance, so the labels do not depend on the order of the emitters.
 
 **4. Single-linkage hierarchy.** MST edges are merged in ascending weight; each merge
 is a dendrogram node at density level
@@ -109,7 +111,8 @@ S(C) \;=\; \sum_{e \,\in\, \text{fall events of } C}
   a locally varying `ε`).
 
 Each point is finally assigned to its **deepest selected ancestor** cluster; points
-with no selected ancestor are labelled noise (`id = 0`).
+with no selected ancestor are labelled noise (`id = 0`), and so is the weakly attached
+halo of each selected cluster (`halo_trim_frac`, see the notes below).
 
 ## Configuration
 
@@ -121,15 +124,16 @@ note there are no length parameters in nm or µm (the geometry is set entirely b
 |---|---|---|---|
 | `min_points` | `5` | neighbors (count) | $k$ for the core-distance: distance to the `min_points`-th nearest neighbor. Larger ⇒ more conservative (smoother density, fewer clusters). |
 | `min_cluster_size` | `nothing` → `min_points` | emitters (count) | minimum size of a cluster in the condensed tree. When `nothing`, falls back to `min_points`. Effective value must be ≥ 2. |
-| `knn_graph_k` | `30` | neighbors (count) | width $k'$ of the sparse $k'$-NN graph used as the MST scaffold. If a $k'$ leaves the graph disconnected the backend auto-bridges components (expanding $k$ up to $n-1$); larger $k'$ avoids that repair work. |
+| `knn_graph_k` | `30` | neighbors (count) | width $k'$ of the sparse $k'$-NN graph the MST is started from. Affects speed only: the labels are the same for every value. |
 | `cluster_selection_method` | `:eom` | — | `:eom` (excess of mass; canonical) or `:leaf` (all condensed-tree leaves). |
 | `allow_single_cluster` | `false` | — | when `true`, the root (whole connected mass) is an EOM candidate, so single-blob data returns one cluster instead of zero. Matches the Python `hdbscan` default. |
+| `halo_trim_frac` | `0.10` | — | a point that fell out of its cluster individually is kept only if it survived past this fraction of the cluster's $\lambda$-life; `0` keeps the raw HDBSCAN\* labels. In `[0, 1)`. |
 | `use_3d` | `false` | — | cluster in $(x,y,z)$; requires 3D emitters (e.g. `Emitter3DFit`). |
 | `per_dataset` | `true` | — | cluster within each `dataset` index independently; `(dataset, id)` then identifies a cluster across a multi-dataset SMLD. |
 | `remove_unclustered` | `false` | — | drop noise emitters (`id == 0`) from the returned SMLD. |
 
 Validation at dispatch entry: `min_points ≥ 1`, `knn_graph_k ≥ 1`,
-`cluster_selection_method ∈ (:eom, :leaf)`, and the effective `min_cluster_size ≥ 2`
+`cluster_selection_method ∈ (:eom, :leaf)`, `0 ≤ halo_trim_frac < 1`, and the effective `min_cluster_size ≥ 2`
 (otherwise an `ArgumentError`).
 
 ```julia
@@ -184,17 +188,21 @@ smld3, info3 = cluster(smld, cfg3)
   cluster* in the condensed tree. They default to the same value but tune different
   things — raise `min_points` to smooth density, raise `min_cluster_size` to merge away
   small sub-clusters.
-- **`knn_graph_k` and connectivity.** Too small a $k'$ triggers the bridge-repair path
-  (correct but slower); the doubling search runs up to $k = n-1$, and only a truly
-  unbridgeable graph raises `"cannot bridge components"`. Raise `knn_graph_k` for
-  well-separated multi-cluster data to skip repairs.
+- **`knn_graph_k` is a speed setting.** It changes how much of the spanning tree comes
+  from the neighbor graph and how much from tree searches, not the labels.
+- **Before 0.4.5.** Earlier versions dropped a neighbor-graph edge when only the
+  higher-index point listed the other, joined separate components by a nearby edge that
+  was not always the cheapest, and applied the halo trim to sub-clusters that were not
+  selected. Labels then changed with the emitter order, clusters split that the
+  complete graph keeps whole, and points in the middle of a cluster with substructure
+  were returned as noise.
 - **Empty / tiny groups.** A group with `n = 0` yields no clusters; a group with
   $n <$ effective `min_cluster_size` is returned entirely as noise (no error).
 - **Halo trimming (`halo_trim_frac`).** Raw HDBSCAN\* labels *every* point under a
   selected cluster's branch, which lets a diffuse cluster sweep in density-connected
   background far beyond its real extent. By default this backend **trims that halo**:
-  a point that fell out of its cluster near the cluster's birth (weakly attached) is
-  returned as noise, so a cluster's members track its physical extent — the radius
+  a point that fell out of the cluster it is labeled with near that cluster's birth
+  (weakly attached) is returned as noise, so a cluster's members track its physical extent — the radius
   where its density crosses the background level. Set `halo_trim_frac = 0` for the raw,
   un-trimmed HDBSCAN\* labels; raise it to trim more aggressively.
 - **Coincident points.** Duplicate coordinates give $d_\text{mreach} = 0$ and

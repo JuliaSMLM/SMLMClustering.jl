@@ -19,8 +19,8 @@
 # Algorithm (Campello 2013):
 #   1. Core distances:  d_core(i) = distance to the min_pts-th NN of i.
 #   2. Mutual reach.:   d_mreach(i,j) = max(d_core(i), d_core(j), euclidean(i,j))
-#   3. MST on the complete d_mreach graph. Approximated by sparse k'-NN graph
-#      with k' = knn_graph_k. Errors out if the resulting MST is disconnected.
+#   3. MST on the complete d_mreach graph: the edges a sparse k'-NN graph
+#      (k' = knn_graph_k) proves to be in it, then tree searches for the rest.
 #   4. Single-linkage hierarchy from MST.
 #   5. Condense hierarchy: split events with both branches >= min_cluster_size
 #      become parent->subcluster edges in the condensed tree; otherwise the
@@ -46,9 +46,10 @@ implementation of Campello/Moulavi/Sander 2013.
   produce more conservative clusters.
 - `min_cluster_size::Union{Int,Nothing} = nothing`: minimum cluster size in
   the condensed tree. When `nothing`, defaults to `min_points`.
-- `knn_graph_k::Int = 30`: width `k'` of the sparse k'-NN graph used as the
-  MST scaffold. Must be large enough that the resulting MST is connected;
-  the backend errors out (with a clear message) if `knn_graph_k` is too small.
+- `knn_graph_k::Int = 30`: width `k'` of the sparse k'-NN graph the minimum
+  spanning tree is started from (at least `min_points` neighbors are always used).
+  It affects speed only: the edges the graph cannot settle are found by tree
+  search, and the labels are the same for every value.
 - `cluster_selection_method::Symbol = :eom`: how to pick clusters from the
   condensed tree — `:eom` (excess of mass; the canonical HDBSCAN choice) or
   `:leaf` (return all leaves of the condensed tree, like flat DBSCAN at
@@ -58,9 +59,9 @@ implementation of Campello/Moulavi/Sander 2013.
   that is essentially one tight blob with no internal real splits — the
   canonical EOM rule otherwise returns zero clusters in that case. Default
   matches the Python `hdbscan` package default.
-- `halo_trim_frac::Float64 = 0.10`: halo-trim fraction. A point that fell out of its
-  cluster individually (a transient / halo point) is kept only if it survived past
-  this fraction of the cluster's λ-life; weakly-attached points that peeled off near
+- `halo_trim_frac::Float64 = 0.10`: halo-trim fraction. A point that fell out of the
+  cluster it is labeled with individually (a transient / halo point) is kept only if
+  it survived past this fraction of that cluster's λ-life; weakly-attached points that peeled off near
   the cluster's birth (density-connected background the MST routed onto the cluster's
   side) are dropped to noise. `0` disables trimming (raw condensed-tree labels — every
   point under a selected branch is a member); larger values trim more aggressively.
@@ -101,6 +102,126 @@ Base.@kwdef struct HDBSCANConfig <: AbstractClusterConfig
 end
 
 # ----------------------------------------------------------------------------
+# Steps 1-3 of HDBSCAN: the minimum spanning tree of the complete mutual-reachability
+# graph of the columns of X, as n − 1 edges (weight, distance, i, j) with i < j,
+# sorted. knn_graph_k sets how much of the tree is found from the kNN graph and how
+# much by tree search; the result does not depend on it.
+# ----------------------------------------------------------------------------
+function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::Int)
+    n = size(X, 2)
+    tree = _kdtree(X)
+
+    # --- Steps 1-2: core distances and the k'-NN graph ----------------------
+    # One query per point serves both: the core distance is the distance to the
+    # k_core-th neighbor (position k_core + 1, after the point itself at distance 0),
+    # and the graph links each point to its k_graph nearest.
+    k_core = min(min_points, n - 1)
+    k_graph = max(min(knn_graph_k, n - 1), k_core)
+    nbrs = Vector{Vector{Int}}(undef, n)
+    nbr_d = Vector{Vector{Float64}}(undef, n)
+    Threads.@threads for i in 1:n
+        nbrs[i], nbr_d[i] = NearestNeighbors.knn(tree, view(X, :, i), k_graph + 1, true)
+    end
+    core_dists = [nbr_d[i][k_core + 1] for i in 1:n]
+
+    # --- Step 3: Kruskal over the kNN graph's mutual-reachability weights ---
+    # Undirected edge set: (i, j) is an edge when either point is among the other's
+    # k_graph nearest. A pair listed from both sides is pushed once, from its lower
+    # index. Self is skipped by index, not by position: with coincident points it need
+    # not come first.
+    # Mutual-reachability weights tie often (a point whose core distance sets the weight
+    # of several edges), and the order of tied merges can decide whether a small branch
+    # splits off. So edges are compared by weight, then by plain distance: the tree and
+    # the labels then do not depend on the order of the emitters.
+    Edge = Tuple{Float64,Float64,Int,Int}                # (weight, distance, i, j)
+    edges = Edge[]
+    sizehint!(edges, n * k_graph)
+    @inbounds for i in 1:n
+        for (j, d) in zip(nbrs[i], nbr_d[i])
+            j == i && continue
+            # Listed from both sides: d inside j's radius decides; a tie at it is looked up.
+            r = nbr_d[j][end]
+            (i < j || d > r || (d == r && !(i in nbrs[j]))) || continue
+            push!(edges, (max(core_dists[i], core_dists[j], d), d, min(i, j), max(i, j)))
+        end
+    end
+    sort!(edges)
+
+    parent = collect(1:n)
+    sizes = ones(Int, n)
+    # An edge the kNN graph does not hold weighs at least the k_graph-th neighbor
+    # distance of both its points. unseen[root] is the smallest such bound in the
+    # component: Kruskal's next edge is in the MST of the complete graph if it is not
+    # heavier than the bound of either component it joins (it is then the lightest edge
+    # leaving that component). Other edges are left to the Borůvka steps below, and
+    # their components can no longer vouch for a later edge (-Inf).
+    unseen = [k_graph == n - 1 ? Inf : nbr_d[i][end] for i in 1:n]
+    mst = Edge[]
+    sizehint!(mst, n - 1)
+    for e in edges
+        ra = _uf_find(parent, e[3]); rb = _uf_find(parent, e[4])
+        ra == rb && continue
+        if e[1] > max(unseen[ra], unseen[rb])
+            unseen[ra] = unseen[rb] = -Inf
+            continue
+        end
+        u = min(unseen[ra], unseen[rb])
+        _uf_union!(parent, sizes, ra, rb)
+        unseen[_uf_find(parent, ra)] = u
+        push!(mst, e)
+        length(mst) == n - 1 && break
+    end
+    # The components left (clusters far apart, or joined only by edges the kNN graph
+    # could not certify) are joined by Borůvka steps, so the tree is a minimum spanning
+    # tree of the complete graph for every knn_graph_k. Each round finds, for every
+    # component, its cheapest mutual-reachability edge to any other component, and adds
+    # those edges. The stored neighbor lists are read first; then the tree is searched
+    # from each point that could still have a cheaper edge, outward over the points
+    # outside its component (k doubling), until their distance, a lower bound on the
+    # weight of every edge still unread, exceeds the cheapest edge found so far.
+    comp = Vector{Int}(undef, n)
+    best = Vector{Edge}(undef, n)                        # by component root
+    bound = copy(core_dists)                             # no edge out of i weighs less
+    edge(p, j, d) = (max(core_dists[p], core_dists[j], d), d, min(p, j), max(p, j))
+    while length(mst) < n - 1
+        fill!(best, (Inf, Inf, 0, 0))
+        for i in 1:n
+            comp[i] = _uf_find(parent, i)
+        end
+        for p in 1:n, (j, d) in zip(nbrs[p], nbr_d[p])
+            comp[j] == comp[p] && continue
+            best[comp[p]] = min(best[comp[p]], edge(p, j, d))
+        end
+        for p in 1:n
+            cp = comp[p]
+            bp = best[cp]
+            max(bound[p], nbr_d[p][end]) <= bp[1] || continue
+            k_out = min(4, n)
+            while true
+                idxs, dists = NearestNeighbors.knn(tree, view(X, :, p), k_out, true,
+                                                   j -> comp[j] == cp)
+                # Components only grow, so the nearest point outside only recedes.
+                bound[p] = max(bound[p], dists[1])
+                for (j, d) in zip(idxs, dists)
+                    (isfinite(d) && d <= bp[1]) || break
+                    bp = min(bp, edge(p, j, d))
+                end
+                # Fewer than k_out points, or a distance of Inf: nothing is left outside.
+                (length(dists) == k_out && dists[end] <= bp[1] && isfinite(dists[end])) || break
+                k_out = min(k_out * 2, n)
+            end
+            best[cp] = bp
+        end
+        for e in sort!([best[c] for c in 1:n if comp[c] == c])
+            _uf_find(parent, e[3]) == _uf_find(parent, e[4]) && continue
+            _uf_union!(parent, sizes, e[3], e[4])
+            push!(mst, e)
+        end
+    end
+    return sort!(mst)                                    # Borůvka edges came in last
+end
+
+# ----------------------------------------------------------------------------
 # Internal: core HDBSCAN on a coordinate matrix (d × n, in microns by convention,
 # but units pass through algebraically). Returns a NamedTuple with assignments,
 # persistence, lambda_birth, n_clusters.
@@ -127,124 +248,11 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
                 n_clusters = 0)
     end
 
-    tree = _kdtree(X)
-
-    # --- Step 1: core distances --------------------------------------------
-    k_core = min(min_points, n - 1)
-    core_dists = Vector{Float64}(undef, n)
-    @inbounds for i in 1:n
-        idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), k_core + 1, true)
-        # First entry is self at distance 0; take the (k_core+1)-th = k_core-th NN
-        core_dists[i] = dists[end]
-    end
-
-    # --- Step 2/3: kNN graph with mutual reachability + Kruskal MST --------
-    k_graph = min(knn_graph_k, n - 1)
-    # Generous upper bound on edges; we dedup on the fly.
-    edge_a = Int[]; edge_b = Int[]; edge_w = Float64[]
-    sizehint!(edge_a, n * k_graph); sizehint!(edge_b, n * k_graph); sizehint!(edge_w, n * k_graph)
-    @inbounds for i in 1:n
-        idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), k_graph + 1, true)
-        for jj in 2:length(idxs)  # skip self
-            j = idxs[jj]
-            (i < j) || continue  # canonical orientation, dedup
-            d = dists[jj]
-            mreach = max(core_dists[i], core_dists[j], d)
-            push!(edge_a, i); push!(edge_b, j); push!(edge_w, mreach)
-        end
-    end
-    # Some near-pairs may only appear in one direction's kNN; add the reverse pairs we missed.
-    @inbounds for i in 1:n
-        idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), k_graph + 1, true)
-        for jj in 2:length(idxs)
-            j = idxs[jj]
-            (j < i) || continue
-            # We need to make sure (j, i) is included — but the i-j edge from j's perspective
-            # would already have been added in the previous loop. Skip; symmetry handled above.
-        end
-    end
-    perm = sortperm(edge_w)
-
-    # Union-find for Kruskal
-    uf_parent = collect(1:n)
-    uf_rank   = zeros(Int, n)
-    function uf_find(x::Int)
-        while uf_parent[x] != x
-            uf_parent[x] = uf_parent[uf_parent[x]]
-            x = uf_parent[x]
-        end
-        return x
-    end
-
-    mst_a = Int[]; mst_b = Int[]; mst_w = Float64[]
-    sizehint!(mst_a, n - 1); sizehint!(mst_b, n - 1); sizehint!(mst_w, n - 1)
-    @inbounds for k in perm
-        a = edge_a[k]; b = edge_b[k]
-        ra = uf_find(a); rb = uf_find(b)
-        ra == rb && continue
-        # union by rank
-        if uf_rank[ra] < uf_rank[rb]
-            ra, rb = rb, ra
-        end
-        uf_parent[rb] = ra
-        if uf_rank[ra] == uf_rank[rb]; uf_rank[ra] += 1; end
-        push!(mst_a, a); push!(mst_b, b); push!(mst_w, edge_w[k])
-        length(mst_a) == n - 1 && break
-    end
-    # The kNN-graph approximation can leave the MST disconnected when
-    # clusters are far apart. Repair by finding cross-component bridges:
-    # for each point still in a multi-component state, query KDTree with
-    # progressively larger k until we see a point in a different component.
-    # Add the smallest such bridge per component, repeat until connected.
-    while length(mst_a) < n - 1
-        comp_id = [uf_find(i) for i in 1:n]
-        bridges_a = Int[]; bridges_b = Int[]; bridges_w = Float64[]
-        @inbounds for p in 1:n
-            cp = comp_id[p]
-            k_try = max(knn_graph_k, 2)
-            found_b = 0; found_w = Inf
-            while true
-                k_use = min(k_try + 1, n)
-                idxs, dists = NearestNeighbors.knn(tree, view(X, :, p), k_use, true)
-                for jj in 2:length(idxs)
-                    j = idxs[jj]
-                    if comp_id[j] != cp
-                        d = dists[jj]
-                        mreach = max(core_dists[p], core_dists[j], d)
-                        if mreach < found_w
-                            found_b = j; found_w = mreach
-                        end
-                        @goto next_point
-                    end
-                end
-                k_try == n - 1 && break
-                k_try = min(k_try * 2, n - 1)
-            end
-            @label next_point
-            if found_b > 0
-                push!(bridges_a, p); push!(bridges_b, found_b); push!(bridges_w, found_w)
-            end
-        end
-        isempty(bridges_a) && error("HDBSCAN: cannot bridge components — graph fundamentally disconnected.")
-        bperm = sortperm(bridges_w)
-        added_any = false
-        @inbounds for k in bperm
-            a = bridges_a[k]; b = bridges_b[k]
-            ra = uf_find(a); rb = uf_find(b)
-            ra == rb && continue
-            if uf_rank[ra] < uf_rank[rb]; ra, rb = rb, ra; end
-            uf_parent[rb] = ra
-            if uf_rank[ra] == uf_rank[rb]; uf_rank[ra] += 1; end
-            push!(mst_a, a); push!(mst_b, b); push!(mst_w, bridges_w[k])
-            added_any = true
-            length(mst_a) == n - 1 && break
-        end
-        added_any || error("HDBSCAN: bridge-step made no progress. Components: $(length(unique(comp_id))).")
-    end
+    # --- Steps 1-3: core distances, mutual reachability, MST ----------------
+    mst = _mreach_mst(X, min_points, knn_graph_k)
 
     # --- Step 4: single-linkage hierarchy ---------------------------------
-    # Sort MST edges ascending (smallest weight first → highest lambda).
-    mst_perm = sortperm(mst_w)
+    # MST edges ascending (smallest weight first → highest lambda).
     n_internal = n - 1
     h_left   = Vector{Int}(undef, n_internal)
     h_right  = Vector{Int}(undef, n_internal)
@@ -262,8 +270,7 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
         end
         return x
     end
-    @inbounds for (k, idx) in enumerate(mst_perm)
-        a = mst_a[idx]; b = mst_b[idx]; w = mst_w[idx]
+    @inbounds for (k, (w, _, a, b)) in enumerate(mst)
         ra = uf2_find(a); rb = uf2_find(b)
         left_id  = uf2_top[ra]
         right_id = uf2_top[rb]
@@ -531,12 +538,13 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
             assignments[p] = 0
             continue
         end
-        # Halo pruning: a transient point that left its cluster very close to the
-        # cluster's birth is weakly attached → noise (see descend_falling_iter!).
-        if point_fell_individually[p]
-            cf    = point_cluster[p]
-            birth = cluster_birth_lambda[cf]
-            death = cluster_death_lambda[cf]
+        # Halo pruning: a transient point that left the cluster it is labeled with
+        # (c) very close to that cluster's birth is weakly attached → noise (see
+        # descend_falling_iter!). A point that left a descendant of c instead was in c
+        # until c split, all of c's λ-life, so it is a member.
+        if point_fell_individually[p] && point_cluster[p] == c
+            birth = cluster_birth_lambda[c]
+            death = cluster_death_lambda[c]
             if death > birth && (point_lambda[p] - birth) < halo_min_life_frac * (death - birth)
                 assignments[p] = 0
                 continue

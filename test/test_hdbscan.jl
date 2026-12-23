@@ -60,8 +60,8 @@ end
     @testset "halo trimming keeps a diffuse cluster within its physical extent" begin
         # Regression for the HDBSCAN over-assignment bug: raw HDBSCAN* labels every
         # point under a selected cluster's branch, so a diffuse cluster near the noise
-        # floor swept in background out to ~4µm. halo_trim_frac (default 0.10) must keep
-        # its members within the cluster's physical extent (~0.7µm here).
+        # floor sweeps in background far beyond itself. halo_trim_frac (default 0.10) must
+        # keep its members within the cluster's physical extent (~0.7µm here).
         rng = Xoshiro(20260627)
         pts = Tuple{Float64,Float64,Int}[]
         append!(pts, _blob_hdbscan(rng, 1.5, 2.5, 0.03, 400))   # dense
@@ -85,7 +85,7 @@ end
         @test info.n_clusters == 2
         dl, rmax = diffuse_radius(out)
         @test dl > 0
-        @test rmax < 1.5                     # physical edge ≈ 0.7µm; the bug reached ~4µm
+        @test rmax < 0.8                     # physical edge ≈ 0.7µm
 
         # halo_trim_frac = 0 disables trimming → the wide halo returns
         out0, info0 = cluster(smld, HDBSCANConfig(min_points = 10, min_cluster_size = 25,
@@ -93,11 +93,84 @@ end
         @test info0.n_clusters == 2
         dl0, rmax0 = diffuse_radius(out0)
         @test dl0 > 0
-        @test rmax0 > 2.0
+        @test rmax0 > 1.4
 
         # out-of-range halo_trim_frac is rejected
         @test_throws ArgumentError cluster(smld,
             HDBSCANConfig(halo_trim_frac = 1.0, per_dataset = false))
+    end
+
+    # Planted clusters of different widths on a uniform background, in random order.
+    function _mixed_scene(rng; n_clusters = 12, per = 60, n_background = 280)
+        pts = Tuple{Float64,Float64,Int}[]
+        for _ in 1:n_clusters
+            append!(pts, _blob_hdbscan(rng, 1 + 8rand(rng), 1 + 8rand(rng), 0.01 + 0.2rand(rng), per))
+        end
+        append!(pts, [(10rand(rng), 10rand(rng), 1) for _ in 1:n_background])
+        return shuffle!(rng, pts)
+    end
+    _labels(smld) = [e.id for e in smld.emitters]
+    _first_seen(l) = (d = Dict{Int,Int}(); [v == 0 ? 0 : get!(d, v, length(d) + 1) for v in l])
+
+    @testset "spanning tree equals Prim's on the complete graph" begin
+        # Prim's algorithm on the dense mutual-reachability matrix, no kNN graph.
+        function prim_weights(X, m)
+            n = size(X, 2)
+            D = [hypot(X[1, i] - X[1, j], X[2, i] - X[2, j]) for i in 1:n, j in 1:n]
+            core = [sort(D[:, i])[m + 1] for i in 1:n]
+            W = [max(D[i, j], core[i], core[j]) for i in 1:n, j in 1:n]
+            key = W[:, 1]; done = falses(n); done[1] = true; out = Float64[]
+            for _ in 2:n
+                j = argmin(ifelse.(done, Inf, key))
+                push!(out, key[j]); done[j] = true
+                key .= min.(key, @view W[:, j])
+            end
+            return sort!(out)
+        end
+        for seed in 1:3, (m, k) in ((5, 30), (5, 2), (40, 30), (20, 999))
+            pts = _mixed_scene(Xoshiro(seed); per = 20, n_background = 100)
+            X = [p[r] for r in 1:2, p in pts]
+            mst = SMLMClustering._mreach_mst(X, m, k)
+            @test length(mst) == size(X, 2) - 1
+            @test [e[1] for e in mst] ≈ prim_weights(X, m) rtol = 1e-12
+        end
+        # coincident points: zero-weight edges, and the tree still spans
+        X = hcat(repeat([1.0, 1.0], 1, 8), repeat([4.0, 2.0], 1, 8), rand(Xoshiro(1), 2, 30))
+        @test [e[1] for e in SMLMClustering._mreach_mst(X, 3, 4)] ≈ prim_weights(X, 3) rtol = 1e-12
+    end
+
+    @testset "labels do not depend on emitter order or knn_graph_k" begin
+        for seed in 1:3
+            rng = Xoshiro(10 + seed)
+            pts = _mixed_scene(rng)
+            n = length(pts)
+            smld = _make_2d_smld_hdbscan(pts)
+            ref = _labels(cluster(smld, HDBSCANConfig())[1])
+            for k in (4, 300)
+                @test _labels(cluster(smld, HDBSCANConfig(knn_graph_k = k))[1]) == ref
+            end
+            perm = randperm(rng, n)
+            shuffled = zeros(Int, n)
+            shuffled[perm] = _labels(cluster(_make_2d_smld_hdbscan(pts[perm]), HDBSCANConfig())[1])
+            @test _first_seen(shuffled) == _first_seen(ref)
+        end
+    end
+
+    @testset "halo trimming keeps the middle of a cluster with substructure" begin
+        # Two dense clumps inside a broad cluster: the broad cluster is selected, and
+        # points that left a clump inside it were in it for its whole life.
+        for seed in 1:3
+            rng = Xoshiro(seed)
+            pts = vcat(_blob_hdbscan(rng, 4.0, 4.0, 0.5, 1500), _blob_hdbscan(rng, 4.3, 4.2, 0.12, 200),
+                       _blob_hdbscan(rng, 3.7, 3.8, 0.12, 200), _blob_hdbscan(rng, 12.0, 4.0, 0.5, 800),
+                       [(16rand(rng), 8rand(rng), 1) for _ in 1:300])
+            out, info = cluster(_make_2d_smld_hdbscan(pts),
+                                HDBSCANConfig(min_points = 10, min_cluster_size = 30))
+            @test info.n_clusters == 2
+            middle = [hypot(p[1] - 4, p[2] - 4) < 0.5 || hypot(p[1] - 12, p[2] - 4) < 0.5 for p in pts]
+            @test count(_labels(out)[middle] .== 0) == 0
+            @test info.n_noise > 0                       # the outer halo is still trimmed
+        end
     end
 
 end
