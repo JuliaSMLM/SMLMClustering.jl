@@ -123,7 +123,7 @@ note there are no length parameters in nm or µm (the geometry is set entirely b
 |---|---|---|---|
 | `min_points` | `5` | neighbors (count) | $k$ for the core-distance: distance to the `min_points`-th nearest neighbor. Larger ⇒ more conservative (smoother density, fewer clusters). |
 | `min_cluster_size` | `nothing` → `min_points` | emitters (count) | minimum size of a cluster in the condensed tree. When `nothing`, falls back to `min_points`. Effective value must be ≥ 2. |
-| `knn_graph_k` | `30` | neighbors (count) | width $k'$ of the sparse $k'$-NN graph the MST is started from. Affects speed only: the clusters are the same for every value. |
+| `knn_graph_k` | `30` | neighbors (count) | nearest neighbors stored per point for building the MST. Affects speed only: the clusters are the same for every value. |
 | `cluster_selection_method` | `:eom` | — | `:eom` (excess of mass; canonical) or `:leaf` (all condensed-tree leaves). |
 | `allow_single_cluster` | `false` | — | when `true`, the root (whole connected mass) is an EOM candidate, so single-blob data returns one cluster instead of zero. No effect with `:leaf`. Matches the Python `hdbscan` default. |
 | `halo_trim_frac` | `0.10` | — | a point that fell out of its cluster individually is kept only if it survived past this fraction of the cluster's $\lambda$-life; `0` keeps the raw HDBSCAN\* labels. In `[0, 1)`. |
