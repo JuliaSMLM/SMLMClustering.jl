@@ -13,7 +13,8 @@ Each backend defines a concrete subtype (e.g. `DBSCANConfig`,
 `cluster(smld, cfg)` method specialized on it.
 
 # Shared fields (expected on every concrete subtype)
-- `min_points::Int`: minimum points for a valid cluster
+- `min_points::Int`: minimum points for a valid cluster (for `HDBSCANConfig`, the neighbor
+  count of the core distance; its `min_cluster_size` is the minimum size)
 - `use_3d::Bool`: whether the z-coordinate participates in clustering
 - `per_dataset::Bool`: if `true`, cluster within each `dataset` independently
   so that `(dataset, id)` uniquely identifies a cluster across a multi-dataset SMLD

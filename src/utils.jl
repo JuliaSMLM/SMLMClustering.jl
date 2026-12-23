@@ -64,13 +64,15 @@ end
 _kdtree(X::AbstractMatrix{Float64}) = NearestNeighbors.KDTree(_check_coords(X))
 
 # Symmetric n×n pairwise Euclidean distance matrix from a d×n column-major matrix.
-# Distances.pairwise computes |a|² + |b|² − 2a·b, which loses the digits of a short
-# distance far from zero, so each axis is first shifted exactly to a local origin
-# (_exact_shift; no change for data near zero).
+# Summed from coordinate differences: Distances.pairwise computes |a|² + |b|² − 2a·b,
+# which loses a short distance between points far from zero.
 function _pairwise_distances(X::Matrix{Float64})
-    isempty(X) && return zeros(0, 0)
-    shift = [_exact_shift(view(X, k, :)) for k in axes(X, 1)]
-    return Distances.pairwise(Euclidean(), all(iszero, shift) ? X : X .- shift; dims=2)
+    n = size(X, 2)
+    D = zeros(n, n)
+    for j in 1:n, i in 1:(j - 1)
+        D[i, j] = D[j, i] = sqrt(sum(abs2(X[k, i] - X[k, j]) for k in axes(X, 1)))
+    end
+    return D
 end
 
 # Group emitter indices by dataset (sorted, deterministic). When

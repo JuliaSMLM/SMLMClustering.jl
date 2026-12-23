@@ -311,7 +311,7 @@ The labeling configs carry these fields. `PointHysteresisConfig` defaults to
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `min_points` | `5` | Minimum points for a valid cluster |
+| `min_points` | `5` | Minimum points for a valid cluster (HDBSCAN: neighbor count of the core distance; its `min_cluster_size` is the minimum size) |
 | `use_3d` | `false` | Include z-coordinate in clustering |
 | `per_dataset` | `true` | Cluster within each dataset independently |
 | `remove_unclustered` | `false` | Drop noise emitters from output |
@@ -337,7 +337,6 @@ Pkg.add(url="https://github.com/JuliaSMLM/SMLMClustering.jl")
 
 - [SMLMData.jl](https://github.com/JuliaSMLM/SMLMData.jl) — emitter types and SMLD container
 - [Clustering.jl](https://github.com/JuliaStats/Clustering.jl) — hierarchical clustering
-- [Distances.jl](https://github.com/JuliaStats/Distances.jl) — pairwise distance matrix
 - [DelaunayTriangulation.jl](https://github.com/JuliaGeometry/DelaunayTriangulation.jl) — Voronoi tessellation (Voronoi/MRF backends)
 - [AdaptivePredicates.jl](https://github.com/JuliaGeometry/AdaptivePredicates.jl) — exact geometric predicates for EdgeClassify's built-in alpha-shape Delaunay
 - [NearestNeighbors.jl](https://github.com/KristofferC/NearestNeighbors.jl) — KD-tree neighbor queries (most backends and EdgeClassify)

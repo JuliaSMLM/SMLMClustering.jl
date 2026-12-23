@@ -71,4 +71,14 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test labels[1] == labels[2]
     end
 
+    @testset "a close pair in a very wide field" begin
+        # 7.8125 nm apart, 2 m from a third point: not within 5 nm of each other.
+        em = [Emitter2DFit{Float64}(x, 0.0, 1000.0, 10.0, 0.01, 0.01, 50.0, 2.0; frame = 1, dataset = 1)
+              for x in (2.0^22, 2.0^22 + 2.0^-7, 2.0^22 + 2.0^21)]
+        smld = BasicSMLD(em, IdealCamera(1:64, 1:64, 0.1), 1, 1, Dict{String,Any}())
+        n(cut) = cluster(smld, HierarchicalConfig(cut_threshold = cut, linkage = :single, min_points = 2))[2].n_clusters
+        @test n(5.0) == 0
+        @test n(8.0) == 1
+    end
+
 end

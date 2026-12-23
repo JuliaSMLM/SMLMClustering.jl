@@ -173,4 +173,51 @@ end
         end
     end
 
+    @testset "spanning tree and clusters on exact ties" begin
+        prim_total(X, m) = begin
+            n = size(X, 2)
+            D = [sqrt(sum(abs2, X[:, i] - X[:, j])) for i in 1:n, j in 1:n]
+            core = [sort(D[:, i])[m + 1] for i in 1:n]
+            key = fill(Inf, n); key[1] = 0.0; done = falses(n); total = 0.0
+            for _ in 1:n
+                j = argmin(ifelse.(done, Inf, key)); done[j] = true; total += key[j]
+                key .= min.(key, max.(D[:, j], core, core[j]))
+            end
+            total
+        end
+        # A search that asks for more neighbors than lie outside the component.
+        pts = [(99i, 100j, 100k) for i in -4:6 for j in -4:4 for k in -4:4 if max(abs(j), abs(k)) == 4]
+        append!(pts, [(x, y, z) for x in (-12, 210) for (y, z) in ((205, 0), (-205, 0), (0, 205))])
+        append!(pts, [(0, 0, -213), (0, 0, 0), (210, 0, 0)])
+        X = Float64[p[d] for d in 1:3, p in pts]
+        @test sum(e[1] for e in SMLMClustering._mreach_mst(X, 3, 3)) ≈ prim_total(X, 3) rtol = 1e-12
+
+        # Coordinates on a grid: labels equal, ids included, for every order and width.
+        run(pts; kw...) = _labels(cluster(_make_2d_smld_hdbscan(pts), HDBSCANConfig(; kw...))[1])
+        line = [(0.0, 1.0, 1), (1.0, 1.0, 1), (2.0, 1.0, 1), (3.0, 1.0, 1)]
+        kw = (min_points = 1, min_cluster_size = 2, knn_graph_k = 3)
+        @test run(line; kw...)[[1, 4, 2, 3]] == run(line[[1, 4, 2, 3]]; kw...)
+        for seed in 1:6, method in (:eom, :leaf)
+            rng = Xoshiro(seed)
+            grid = unique((round(p[1] / 0.01) * 0.01, round(p[2] / 0.01) * 0.01, 1)
+                          for p in _mixed_scene(rng; per = 40, n_background = 200))
+            ref = run(grid; cluster_selection_method = method)
+            for k in (2, 200)
+                @test run(grid; cluster_selection_method = method, knn_graph_k = k) == ref
+            end
+            q = randperm(rng, length(grid))
+            @test run(grid[q]; cluster_selection_method = method) == ref[q]
+        end
+    end
+
+    @testset "halo trimming around coincident emitters" begin
+        for seed in 1:5
+            rng = Xoshiro(seed)
+            pts = vcat(_blob_hdbscan(rng, 2.0, 2.0, 0.05, 60), _blob_hdbscan(rng, 4.0, 2.0, 0.05, 60))
+            append!(pts, fill(pts[1], 19))
+            out, _ = cluster(_make_2d_smld_hdbscan(pts), HDBSCANConfig(min_cluster_size = 20))
+            @test count(>(0), _labels(out)[1:60]) > 50
+        end
+    end
+
 end

@@ -361,6 +361,8 @@ function _active_pairs_graph(X::Matrix{Float64}, σ_eff::Vector{Float64}, nsigma
     found = Vector{Vector{Tuple{Int,Float64}}}(undef, n)
     @threads for i in 1:n
         σi = σ_eff[i]
+        # A pair is active only if its less precise point has σ_eff > 0.
+        σi > 0 || (found[i] = Tuple{Int,Float64}[]; continue)
         # The 1e-9 covers rounding between this radius and the threshold below.
         near = NearestNeighbors.inrange(tree, view(X, :, i), 2 * nsigma * σi * (1 + 1e-9))
         keep = Tuple{Int,Float64}[]

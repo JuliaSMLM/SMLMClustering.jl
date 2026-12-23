@@ -47,9 +47,8 @@ implementation of Campello/Moulavi/Sander 2013.
 - `min_cluster_size::Union{Int,Nothing} = nothing`: minimum cluster size in
   the condensed tree. When `nothing`, defaults to `min_points`.
 - `knn_graph_k::Int = 30`: width `k'` of the sparse k'-NN graph the minimum
-  spanning tree is started from (at least `min_points` neighbors are always used).
-  It affects speed only: the edges the graph cannot settle are found by tree
-  search, and the labels are the same for every value.
+  spanning tree is started from. It affects speed only: the edges the graph cannot
+  settle are found by tree search, and the clusters are the same for every value.
 - `cluster_selection_method::Symbol = :eom`: how to pick clusters from the
   condensed tree — `:eom` (excess of mass; the canonical HDBSCAN choice) or
   `:leaf` (return all leaves of the condensed tree, like flat DBSCAN at
@@ -103,8 +102,7 @@ end
 
 # ----------------------------------------------------------------------------
 # Steps 1-3 of HDBSCAN: the minimum spanning tree of the complete mutual-reachability
-# graph of the columns of X, as n − 1 edges (weight, distance, i, j) with i < j,
-# sorted. knn_graph_k sets how much of the tree is found from the kNN graph and how
+# graph of the columns of X, as n − 1 sorted edges (weight, distance, two ranks, i, j). knn_graph_k sets how much of the tree is found from the kNN graph and how
 # much by tree search; the result does not depend on it.
 # ----------------------------------------------------------------------------
 function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::Int)
@@ -116,13 +114,16 @@ function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::I
     # k_core-th neighbor (position k_core + 1, after the point itself at distance 0),
     # and the graph links each point to its k_graph nearest.
     k_core = min(min_points, n - 1)
-    k_graph = max(min(knn_graph_k, n - 1), k_core)
+    k_graph = min(knn_graph_k, n - 1)
+    core_dists = Vector{Float64}(undef, n)
     nbrs = Vector{Vector{Int}}(undef, n)
     nbr_d = Vector{Vector{Float64}}(undef, n)
     Threads.@threads for i in 1:n
-        nbrs[i], nbr_d[i] = NearestNeighbors.knn(tree, view(X, :, i), k_graph + 1, true)
+        idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), max(k_core, k_graph) + 1, true)
+        core_dists[i] = dists[k_core + 1]
+        nbrs[i] = idxs[1:(k_graph + 1)]
+        nbr_d[i] = dists[1:(k_graph + 1)]
     end
-    core_dists = [nbr_d[i][k_core + 1] for i in 1:n]
 
     # --- Step 3: Kruskal over the kNN graph's mutual-reachability weights ---
     # Undirected edge set: (i, j) is an edge when either point is among the other's
@@ -131,40 +132,42 @@ function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::I
     # not come first.
     # Mutual-reachability weights tie often (a point whose core distance sets the weight
     # of several edges), and the order of tied merges can decide whether a small branch
-    # splits off. So edges are compared by weight, then by plain distance: the tree and
-    # the labels then do not depend on the order of the emitters.
-    Edge = Tuple{Float64,Float64,Int,Int}                # (weight, distance, i, j)
+    # splits off. So edges are ordered by weight, then by plain distance, then by the
+    # coordinates of their points (`rank`): the tree, and so the partition, depends only
+    # on the set of points.
+    rank = invperm(sortperm(collect(eachcol(X))))
+    Edge = Tuple{Float64,Float64,Int,Int,Int,Int}        # (weight, distance, ranks, i, j)
+    function edge(p, j, d)
+        rank[p] < rank[j] || ((p, j) = (j, p))
+        return (max(core_dists[p], core_dists[j], d), d, rank[p], rank[j], p, j)
+    end
     edges = Edge[]
-    sizehint!(edges, n * k_graph)
     @inbounds for i in 1:n
         for (j, d) in zip(nbrs[i], nbr_d[i])
             j == i && continue
             # Listed from both sides: d inside j's radius decides; a tie at it is looked up.
             r = nbr_d[j][end]
             (i < j || d > r || (d == r && !(i in nbrs[j]))) || continue
-            push!(edges, (max(core_dists[i], core_dists[j], d), d, min(i, j), max(i, j)))
+            push!(edges, edge(i, j, d))
         end
     end
     sort!(edges)
 
     parent = collect(1:n)
     sizes = ones(Int, n)
-    # An edge the kNN graph does not hold weighs at least the k_graph-th neighbor
-    # distance of both its points. unseen[root] is the smallest such bound in the
-    # component: Kruskal's next edge is in the MST of the complete graph if it is not
-    # heavier than the bound of either component it joins (it is then the lightest edge
-    # leaving that component). Other edges are left to the Borůvka steps below, and
-    # their components can no longer vouch for a later edge (-Inf).
-    unseen = [k_graph == n - 1 ? Inf : nbr_d[i][end] for i in 1:n]
+    # An edge the kNN graph does not hold is at least as long as the k_graph-th neighbor
+    # distance of both its points, and weighs at least that and their core distances.
+    # unseen[root] is the smallest such (weight, distance) in the component: Kruskal's
+    # next edge is in the MST of the complete graph if it comes strictly before the bound
+    # of either component it joins (it is then the first edge leaving that component).
+    # Other edges are left to the Borůvka steps below.
+    unseen = [k_graph == n - 1 ? (Inf, Inf) : (max(core_dists[i], nbr_d[i][end]), nbr_d[i][end])
+              for i in 1:n]
     mst = Edge[]
     sizehint!(mst, n - 1)
     for e in edges
-        ra = _uf_find(parent, e[3]); rb = _uf_find(parent, e[4])
-        ra == rb && continue
-        if e[1] > max(unseen[ra], unseen[rb])
-            unseen[ra] = unseen[rb] = -Inf
-            continue
-        end
+        ra = _uf_find(parent, e[5]); rb = _uf_find(parent, e[6])
+        (ra == rb || (e[1], e[2]) >= max(unseen[ra], unseen[rb])) && continue
         u = min(unseen[ra], unseen[rb])
         _uf_union!(parent, sizes, ra, rb)
         unseen[_uf_find(parent, ra)] = u
@@ -182,9 +185,8 @@ function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::I
     comp = Vector{Int}(undef, n)
     best = Vector{Edge}(undef, n)                        # by component root
     bound = copy(core_dists)                             # no edge out of i weighs less
-    edge(p, j, d) = (max(core_dists[p], core_dists[j], d), d, min(p, j), max(p, j))
     while length(mst) < n - 1
-        fill!(best, (Inf, Inf, 0, 0))
+        fill!(best, (Inf, Inf, 0, 0, 0, 0))
         for i in 1:n
             comp[i] = _uf_find(parent, i)
         end
@@ -196,25 +198,25 @@ function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::I
             cp = comp[p]
             bp = best[cp]
             max(bound[p], nbr_d[p][end]) <= bp[1] || continue
-            k_out = min(4, n)
+            n_out = n - sizes[cp]                        # points outside the component
+            k_out = min(4, n_out)
             while true
                 idxs, dists = NearestNeighbors.knn(tree, view(X, :, p), k_out, true,
                                                    j -> comp[j] == cp)
                 # Components only grow, so the nearest point outside only recedes.
                 bound[p] = max(bound[p], dists[1])
                 for (j, d) in zip(idxs, dists)
-                    (isfinite(d) && d <= bp[1]) || break
+                    d <= bp[1] || break
                     bp = min(bp, edge(p, j, d))
                 end
-                # Fewer than k_out points, or a distance of Inf: nothing is left outside.
-                (length(dists) == k_out && dists[end] <= bp[1] && isfinite(dists[end])) || break
-                k_out = min(k_out * 2, n)
+                (dists[end] <= bp[1] && k_out < n_out) || break
+                k_out = min(k_out * 2, n_out)
             end
             best[cp] = bp
         end
         for e in sort!([best[c] for c in 1:n if comp[c] == c])
-            _uf_find(parent, e[3]) == _uf_find(parent, e[4]) && continue
-            _uf_union!(parent, sizes, e[3], e[4])
+            _uf_find(parent, e[5]) == _uf_find(parent, e[6]) && continue
+            _uf_union!(parent, sizes, e[5], e[6])
             push!(mst, e)
         end
     end
@@ -270,7 +272,7 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
         end
         return x
     end
-    @inbounds for (k, (w, _, a, b)) in enumerate(mst)
+    @inbounds for (k, (w, _, _, _, a, b)) in enumerate(mst)
         ra = uf2_find(a); rb = uf2_find(b)
         left_id  = uf2_top[ra]
         right_id = uf2_top[rb]
@@ -545,7 +547,8 @@ function _hdbscan_core(X::AbstractMatrix{Float64};
         if point_fell_individually[p] && point_cluster[p] == c
             birth = cluster_birth_lambda[c]
             death = cluster_death_lambda[c]
-            if death > birth && (point_lambda[p] - birth) < halo_min_life_frac * (death - birth)
+            # A cluster held to λ = ∞ by coincident points has no λ-life to take a fraction of.
+            if isfinite(death) && death > birth && (point_lambda[p] - birth) < halo_min_life_frac * (death - birth)
                 assignments[p] = 0
                 continue
             end
