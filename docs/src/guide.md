@@ -18,7 +18,10 @@ each backend page states the unit of every field.
 
 An SMLD may hold multiple **datasets** (cells, ROIs, acquisitions). By default each
 backend processes datasets independently — see [`per_dataset`](@ref
-"Shared configuration fields") below.
+"Shared configuration fields") below. The exceptions pool all datasets by default:
+[Point hysteresis](@ref "Point hysteresis"), [Local contrast](@ref) and
+`classify_emitters`, which has no per-dataset setting (repeated acquisitions of one
+field share one cell outline; classify different fields one at a time).
 
 ## The three verbs
 
