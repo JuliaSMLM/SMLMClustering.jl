@@ -110,7 +110,8 @@ end
 function _write_polygon_loops_tsv(path::AbstractString, info::EdgeClassifyInfo)
     open(path, "w") do io
         println(io, "# schema_version: ", _SCHEMA_VERSION_POLYGON_LOOPS)
-        println(io, "# alpha_nm: ", round(Int, info.config.alpha_nm))
+        α = info.config.alpha_nm
+        println(io, "# alpha_nm: ", isfinite(α) ? round(Int, α) : α)
         println(io, "# loop_count: ", length(info.loops))
         println(io, "loop_id\tvertex_id\tx_um\ty_um")
         for (lid, verts) in enumerate(info.loops)
@@ -142,7 +143,7 @@ function _write_loop_diagnostics_csv(path::AbstractString, info::EdgeClassifyInf
 end
 
 function _git_provenance(repo_root::AbstractString)
-    sha = ""; clean = true
+    sha = ""; clean = nothing              # nothing (null): not a git repository
     try
         sha = strip(read(`git -C $repo_root rev-parse HEAD`, String))
     catch
@@ -152,7 +153,7 @@ function _git_provenance(repo_root::AbstractString)
         s = strip(read(`git -C $repo_root status --porcelain`, String))
         clean = isempty(s)
     catch
-        clean = true
+        clean = nothing
     end
     return sha, clean
 end

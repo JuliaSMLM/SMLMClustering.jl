@@ -66,4 +66,29 @@ using SMLMClustering
         @test !in_region(0.0, 0.0, CellPolygon[])
         @test region_area(CellPolygon[]) == 0.0
     end
+
+    @testset "a void that touches the outline" begin
+        # A triangle (area 7.5) with two vertices on the outline, at each corner in turn.
+        square = [(0.0, 0.0), (7.0, 0.0), (10.0, 0.0), (10.0, 5.0), (10.0, 10.0), (0.0, 10.0)]
+        void = [(7.0, 0.0), (10.0, 5.0), (5.0, 5.0)]
+        area = SMLMClustering._ring_area(void)
+        turn(ring, k) = k == 0 ? ring : turn([(10.0 - y, x) for (x, y) in ring], k - 1)
+        for k in 0:3, frac in (0, 1 / 3)
+            m = build_mask([turn(square, k), turn(void, k)]; keep_internal = true, min_cell_frac = frac)
+            @test length(m) == 1 && length(m[1].holes) == 1
+            @test region_area(m) ≈ 100 - area
+            @test !in_region(turn([(7.5, 3.5)], k)[1]..., m)
+        end
+    end
+
+    @testset "an island inside a filled void is not a second cell" begin
+        rings = [sq(0, 0, 10), sq(1, 1, 8), sq(2, 2, 6), sq(3, 3, 4), sq(4, 4, 2)]
+        solid = build_mask(rings; min_cell_frac = 0)
+        @test length(solid) == 1 && region_area(solid) == 100
+        kept = build_mask(rings; keep_internal = true, min_cell_frac = 0)
+        @test length(kept) == 3 && region_area(kept) == 100 - 64 + 36 - 16 + 4
+        # the inner void (16 of 36) is kept, the outer one (64 of 100) too; at 0.5 the inner is filled
+        part = build_mask(rings; keep_internal = true, min_cell_frac = 0, min_hole_frac = 0.5)
+        @test length(part) == 2 && region_area(part) == 100 - 64 + 36
+    end
 end

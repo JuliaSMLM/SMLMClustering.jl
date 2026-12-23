@@ -4,8 +4,8 @@ Internal: density gates. The multi-K k-NN cell mask lives in `geometry.jl`
 """
 
 # Continuous Gaussian-KDE density at each point (fixed bandwidth `sigma`, µm).
-# Per-point range query: memory-safe on dense clouds, unbiased at edges/clusters
-# (unlike k-NN ρ_K). Self-contribution subtracted.
+# Per-point range query: memory-safe on dense clouds. At a straight cell edge the
+# estimate is about half the interior density. Self-contribution subtracted.
 function _kde_density(X::AbstractMatrix{Float64}, tree, sigma::Float64;
                       rmax_sigma::Float64 = 3.0)
     n = size(X, 2)

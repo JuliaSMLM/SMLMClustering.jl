@@ -44,8 +44,11 @@ config-specific:
 3. **Multi-scale adaptive alpha-shape** — build boundary loops with a per-triangle α (below).
 4. **Multi-cell mask** — group the loops into cells with `build_mask`.
 5. **Per-emitter labeling** — `:interior` inside a cell, `:membrane` within `membrane_nm`
-   of a *real* cell edge (FOV-cut boundary segments are excluded, so a field-of-view cut
-   is never mislabeled membrane), `:outside` otherwise. The mask's vertices are emitters,
+   of a *real* cell edge, `:outside` otherwise. A boundary segment counts as a
+   field-of-view cut, not a cell edge, when both its ends lie within `fov_trunc_tol_nm` of
+   the same truncated side. At the corners of the field, and where localizations are
+   sparse near its border, some segments of a cut miss that rule and get a membrane band;
+   raise `fov_trunc_tol_nm` for sparse data. The mask's vertices are emitters,
    and they count as inside the cell they outline.
 
 ### Multi-scale adaptive α
@@ -75,7 +78,7 @@ splits self-touching loops into simple rings, groups outer rings with any enclos
 by nesting parity, drops debris smaller than `min_cell_frac ×` the largest cell's area,
 and orders the cells **largest-first** (so `cells[1]` is the dominant cell). Each
 `CellPolygon` has an `outer` ring plus optional internal `holes`; `keep_internal`
-(default `false`) fills internal voids into solid cells, `true` carves them out. When
+(default `false`) fills internal voids, and anything inside them, into solid cells, `true` carves them out. When
 `keep_internal = true`, `min_hole_frac` (default `0`) drops any hole smaller than
 `min_hole_frac ×` its cell's outer area — a scale gate that keeps genuine internal voids
 while filling sub-cell texture (e.g. inter-cluster gaps on dense cells, which the adaptive
@@ -131,9 +134,9 @@ localizations per µm². The bandwidth `σ` is
 the one knob that matters: it is the length scale over which density is averaged — large
 enough to bridge the gaps between the individual blinks of single molecules so a cell reads
 as one continuous dense region, small enough not to smear the cell edge into the background.
-(KDE is used rather than the k-NN density of `OuterPolygonConfig` because a range-query
-estimate stays unbiased at edges and inside clusters — where "distance to the k-th neighbour"
-is skewed — and is memory-safe on very dense clouds.)
+(KDE is used rather than the k-NN density of `OuterPolygonConfig` because its length scale
+is fixed, and a range query is memory-safe on very dense clouds. At a straight cell edge
+the estimate is about half the interior density.)
 
 **2 — Locate the density threshold (the cell mode's left base).** Every localization now
 carries a density value ρ (in locs/µm²). Histogram those densities on a `log10(ρ + 1)` axis —
@@ -172,6 +175,14 @@ bins.) Finally every localization — not just the ones above threshold — is r
 the footprint: a point is kept for the mask iff its bin is occupied or enclosed, which is what
 adds back the interior localizations the density gate had dropped. That surviving subset is
 what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then built on.
+
+!!! warning "Dense data without isolated localizations"
+    The histogram spans the lowest to the highest density present. When no localization is
+    isolated (a region inside a cell, a cell that fills the field, or data already filtered
+    for isolated points), the left base can lie above half the mode's density, and the rim
+    of the cell, where the density is about half, is cut off: 64 % of the outer 100 nm of a
+    simulated 5 µm disk at 3000 localizations per µm². Check the outline, or use
+    `OuterPolygonConfig`.
 
 The defaults (notably `alpha_nm = 600`, vs. the polygon default of 300) are tuned for dSTORM
 membrane data, so a bare `KdeValleyConfig()` is the intended entry point.
@@ -265,7 +276,7 @@ plot_edge_report(report; output_dir = dir)       # extension: the figure series
 
 ## Artifacts (`write_edge_artifacts`)
 
-Written under `<out_dir>/<condition>/<cell>/`. Schemas are stamped in headers /
+Written into the folder given (`leaf`, by convention `<out_dir>/<condition>/<cell>/`). Schemas are stamped in headers /
 `manifest.json`; per-config params are serialized via the `to_dict` trait (only the fields
 that actually ran are recorded).
 

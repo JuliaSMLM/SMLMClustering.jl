@@ -28,8 +28,7 @@ function _compute_loop_diagnostics(
     n_orig = length(x_um)
     # Rings the published multi-cell mask actually uses (each cell's outer + any holes),
     # as vertex sets — used below to mark `used_in_outer` independent of start vertex /
-    # orientation. A loop that build_mask split (or dropped as sub-cutoff debris) won't
-    # match, by design.
+    # orientation. A loop that build_mask dropped as sub-cutoff debris won't match.
     mask_rings = Set{Set{NTuple{2,Float64}}}()
     for c in cells
         push!(mask_rings, Set(c.outer))
@@ -66,12 +65,12 @@ function _compute_loop_diagnostics(
         med_rho = Statistics.median(rhos)
         frac_in_fov = in_fov_count / nv
 
-        # used_in_outer: this loop became a ring of the published multi-cell mask (a
-        # cell outer or hole). Loops dropped as sub-cutoff debris (or split by
-        # build_mask) are diagnostic-only. Relies on float-EXACT vertex equality —
+        # used_in_outer: this loop, or a ring build_mask split off it, became a ring of
+        # the published multi-cell mask (a cell outer or hole). Loops dropped as
+        # sub-cutoff debris are diagnostic-only. Relies on float-EXACT vertex equality —
         # holds because build_mask reuses the loop's untransformed vertices; revisit
         # if build_mask ever resamples/simplifies rings.
-        used_in_outer = Set(verts) in mask_rings
+        used_in_outer = any(ring -> Set(ring) in mask_rings, _split_simple(verts))
         diags[lid] = LoopDiagnostic(
             lid, nv, area, n_inside, frac_in_fov, frac_dense, med_rho,
             used_in_outer,

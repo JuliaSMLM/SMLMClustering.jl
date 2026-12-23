@@ -225,4 +225,60 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         end
     end
 
+    # Molecules that each appear several times: parts of the alpha shape meet at points.
+    function _blinking_cell(rng; molecules = 60.0, r = 2.0)
+        pts = NTuple{2,Float64}[]
+        for _ in 1:round(Int, 100molecules)
+            p = (10rand(rng), 10rand(rng))
+            hypot(p[1] - 5, p[2] - 5) < r || continue
+            append!(pts, [(p[1] + 0.01randn(rng), p[2] + 0.01randn(rng)) for _ in 1:5])
+        end
+        append!(pts, [(10rand(rng), 10rand(rng)) for _ in 1:50])
+        return shuffle!(rng, pts)
+    end
+
+    @testset "the mask is the union of the kept triangles, in any input order" begin
+        EC = SMLMClustering.EdgeClassify
+        for seed in 1:4
+            rng = Xoshiro(seed)
+            pts = _blinking_cell(rng)
+            X = [p[k] for k in 1:2, p in pts]
+            tris = EC._delaunay_triangles(X)
+            area(t) = abs(EC._polygon_area([pts[i] for i in t]))
+            covered = sum(area(t) for t in tris if EC._circumradius((pts[i] for i in t)...) <= 0.12)
+            m = build_mask(EC._alpha_shape_loops(X, 0.12); keep_internal = true, min_cell_frac = 0)
+            @test region_area(m) ≈ covered rtol = 1e-10
+            for cfg in (KdeValleyConfig(), OuterPolygonConfig(rho_k_thresh = 50.0))
+                a = classify_emitters(first.(pts), last.(pts), cfg; fov_um = _FOV)
+                q = randperm(rng, length(pts))
+                b = classify_emitters(first.(pts[q]), last.(pts[q]), cfg; fov_um = _FOV)
+                @test b.class == a.class[q]
+                @test region_area(b.cells) ≈ region_area(a.cells) rtol = 1e-12
+                @test any(d -> d.used_in_outer, a.loop_diagnostics)
+            end
+        end
+    end
+
+    @testset "concavity suspects at a field-of-view cut" begin
+        # Half a disk, cut by the left side of the field, with a bay at the cut.
+        rng = Xoshiro(4)
+        pts = [(10rand(rng), 10rand(rng)) for _ in 1:60000]
+        filter!(p -> hypot(p[1], p[2] - 5) < 3 && !(p[1] < 0.8 && 4.5 < p[2] < 5.5), pts)
+        x = first.(pts); y = last.(pts)
+        info = classify_emitters(x, y, OuterPolygonConfig(alpha_nm = 2000.0, alpha_adaptive = false,
+                                                          rho_k_thresh = 50.0); fov_um = _FOV)
+        rep = compute_concavity_metric(info, x, y; rho_lo = 1e6)
+        @test rep.n_suspect_fov_edge > 0
+        @test rep.n_suspect_fov_edge + rep.n_suspect_interior_fov == rep.n_suspect
+    end
+
+    @testset "artifacts for an unlimited fixed alpha" begin
+        x, y = _edge_cloud(7; n_cell = 1000, n_noise = 0)
+        info = classify_emitters(x, y, OuterPolygonConfig(alpha_nm = Inf, rho_k_thresh = 1.0); fov_um = _FOV)
+        mktempdir() do dir
+            write_edge_artifacts(dir, info, x, y; condition = "c", cell = "1")
+            @test isfile(joinpath(dir, "manifest.json"))
+        end
+    end
+
 end

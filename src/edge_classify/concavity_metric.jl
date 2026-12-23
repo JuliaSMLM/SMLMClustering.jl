@@ -15,6 +15,10 @@ outer polygon boundary; (2) it is not inside an "intracellular void" loop
 (3) its directional asymmetry at `asym_R_nm` is `>= asym_gate`; (4) its local
 density ρ_K(K=128) is `<= rho_lo`.
 
+With `KdeValleyConfig` the loop diagnostics have no density threshold, so `frac_dense`
+is 1 and condition (2) covers every enclosed loop: `intracellular_dense_threshold` has
+no effect there.
+
 `buffer_um` is a diagnostic parameter (default 2.0 µm), not part of the classifier
 config. Coordinates must be valid as for [`classify_emitters`](@ref) (finite, and
 at most 1e150 from the middle of their range on each axis); otherwise
@@ -123,7 +127,10 @@ function compute_concavity_metric(
         avx, avy = outer[best_seg]; bvx, bvy = outer[sj]
         a_in_fov = (fxmin <= avx <= fxmax) && (fymin <= avy <= fymax)
         b_in_fov = (fxmin <= bvx <= fxmax) && (fymin <= bvy <= fymax)
-        is_fov_edge = !(a_in_fov && b_in_fov)
+        # A field-of-view cut by the rule the labeling uses, or an end outside the field.
+        is_fov_edge = !(a_in_fov && b_in_fov) ||
+            _seg_on_fov_edge(outer[best_seg], outer[sj], info.fov_um,
+                             info.config.fov_trunc_tol_nm / 1000, info.truncated_sides)
 
         push!(suspects, i)
         push!(suspect_is_fov_edge, is_fov_edge)

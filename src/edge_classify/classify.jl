@@ -64,8 +64,7 @@ end
 # un-reflected alpha-shape loops → build_mask (split-to-simple + nesting + debris
 # cutoff) → per-emitter labeling against the multi-cell mask. The published mask is
 # the alpha-shape of the *observed* cell (no FOV reflection); FOV-truncated
-# boundary segments are excluded from the membrane band, so a field-of-view cut is
-# never mislabeled as membrane.
+# boundary segments (_seg_on_fov_edge) are excluded from the membrane band.
 
 # Cell-index selection — the only per-config step.
 function _cell_indices(x::Vector{Float64}, y::Vector{Float64},
