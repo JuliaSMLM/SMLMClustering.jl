@@ -8,7 +8,7 @@ is the public entry; per-config serialization goes through the `to_dict` /
 # ---------- JSON helpers ------------------------------------------------------
 
 function _json_write(io::IO, v; indent::Int=0)
-    if v === nothing
+    if v === nothing || v === missing
         print(io, "null")
     elseif v isa Bool
         print(io, v ? "true" : "false")
@@ -41,7 +41,9 @@ function _json_write(io::IO, v; indent::Int=0)
         n > 0 && print(io, "\n", repeat("  ", indent))
         print(io, "}")
     else
-        throw(ArgumentError("unsupported JSON value type: $(typeof(v))"))
+        # Any other value (a Symbol, a DateTime, a matrix in the SMLD metadata) is
+        # recorded as its text.
+        _json_write_string(io, string(v))
     end
 end
 
@@ -222,9 +224,10 @@ are the original coordinates (the info does not retain them). Compute and IO are
 separate: `classify_emitters` does not write artifacts.
 """
 function write_edge_artifacts(leaf::AbstractString, info::EdgeClassifyInfo,
-                              x_um::Vector{Float64}, y_um::Vector{Float64};
+                              x_um::AbstractVector{<:Real}, y_um::AbstractVector{<:Real};
                               condition::AbstractString, cell::AbstractString,
                               smld_input_meta = nothing)
+    x_um = collect(Float64, x_um); y_um = collect(Float64, y_um)
     mkpath(leaf)
     _write_classified_tsv(joinpath(leaf, "classified.tsv"), info, x_um, y_um;
                           condition = condition, cell = cell)

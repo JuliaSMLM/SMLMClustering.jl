@@ -182,4 +182,47 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         end
     end
 
+    @testset "emitters that outline the mask are in the cell" begin
+        # The mask's vertices are emitters. Rotating the field by 180 degrees (exact in
+        # floating point) keeps the mask, so it must keep every emitter's class.
+        rng = Xoshiro(11)
+        pts = [(6rand(rng) - 3, 6rand(rng) - 3) for _ in 1:4000]
+        filter!(p -> hypot(p...) < 3, pts)
+        x = first.(pts); y = last.(pts)
+        cfg = OuterPolygonConfig(rho_k_thresh = 5.0)
+        a = classify_emitters(x, y, cfg; fov_um = (-5.0, 5.0, -5.0, 5.0))
+        b = classify_emitters(-x, -y, cfg; fov_um = (-5.0, 5.0, -5.0, 5.0))
+        @test a.class == b.class
+        ring = Set(v for c in a.cells for v in c.outer)
+        on = [p in ring for p in pts]
+        @test count(on) > 50
+        @test all(a.class[on] .== :membrane)
+        @test all(a.dist_to_outer_um[on] .== 0)
+    end
+
+    @testset "small clouds, Float32 coordinates and any metadata" begin
+        rng = Xoshiro(12)
+        cfg = OuterPolygonConfig(rho_k_thresh = 0.5, k_list = (5,))
+        x = 5rand(rng, 100); y = 5rand(rng, 100)
+        info = classify_emitters(x, y, cfg; fov_um = (0.0, 5.0, 0.0, 5.0))
+        @test compute_concavity_metric(info, x, y).n_interior == info.n_interior   # fewer than 129
+        x32 = Float32.(x); y32 = Float32.(y)
+        i32 = classify_emitters(x32, y32, cfg; fov_um = (0.0, 5.0, 0.0, 5.0))
+        @test compute_concavity_metric(i32, x32, y32).n_interior == i32.n_interior
+        mktempdir() do dir
+            write_edge_artifacts(joinpath(dir, "a"), i32, x32, y32; condition = "c", cell = "1")
+            @test isfile(joinpath(dir, "a", "manifest.json"))
+            smld = _edge_smld(x, y)
+            smld.metadata["modality"] = :dstorm
+            smld.metadata["transform"] = [1.0 0.0; 0.0 1.0]
+            smld.metadata["note"] = missing
+            out, si = classify_emitters(smld, cfg)
+            write_edge_report(compute_edge_report(out, si); output_dir = joinpath(dir, "b"))
+            params = read(joinpath(dir, "b", "params.json"), String)
+            @test occursin("\"modality\": \"dstorm\"", params)
+            @test occursin("\"note\": null", params)
+            @test isfile(joinpath(dir, "b", "manifest.json"))
+        end
+    end
+
 end

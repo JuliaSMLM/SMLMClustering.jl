@@ -63,7 +63,8 @@ the drawn boundary and the Hopkins `region = :metadata` observation window.
 `outer_polygon` is `cells[1].outer` (the dominant cell's outer ring), retained for
 back-compat.
 
-`inside_outer` is geometric membership in the mask (`in_region(cells)`), and
+`inside_outer` is geometric membership in the mask (`in_region(cells)`; the emitters
+that are the mask's vertices count as inside), and
 `dist_to_outer_um` is the distance to the nearest **real** boundary segment
 (`NaN` when not inside). Boundary segments lying on a truncated FOV edge are
 excluded from that distance, so a field-of-view cut is never labeled membrane —
@@ -95,7 +96,7 @@ end
     in_cell(info) -> BitVector
 
 Topological cell membership, `== (info.class .!= :outside)`. Equals `inside_outer`
-(both are mask membership via `in_region`).
+(both are mask membership).
 """
 in_cell(info::EdgeClassifyInfo) = info.class .!= :outside
 

@@ -152,7 +152,9 @@ end
 
 # Interior iff inside a cell (and not in a kept hole); membrane iff interior and
 # within `membrane_um` of a REAL boundary segment (FOV-cut segments excluded);
-# else outside. Threads into a Vector{Bool} (one byte per element → race-free),
+# else outside. The mask's vertices are themselves emitters, and they belong to the
+# cell they outline: ray casting puts a point exactly on the boundary inside or
+# outside depending on which side of the cell it is, so they are looked up. Threads into a Vector{Bool} (one byte per element → race-free),
 # then packs to a BitVector.
 function _label_mask(x::Vector{Float64}, y::Vector{Float64}, cells::Vector{CellPolygon},
                      membrane_um::Float64, fov::NTuple{4,Float64}, tol_um::Float64,
@@ -160,8 +162,13 @@ function _label_mask(x::Vector{Float64}, y::Vector{Float64}, cells::Vector{CellP
     n = length(x)
     inside = Vector{Bool}(undef, n)
     dist = fill(NaN, n)
+    verts = Set{NTuple{2,Float64}}()
+    for c in cells
+        union!(verts, c.outer)
+        foreach(h -> union!(verts, h), c.holes)
+    end
     Threads.@threads for i in 1:n
-        if in_region(x[i], y[i], cells)
+        if (x[i], y[i]) in verts || in_region(x[i], y[i], cells)
             inside[i] = true
             dist[i] = _mask_membrane_dist(x[i], y[i], cells, fov, tol_um, sides)
         else

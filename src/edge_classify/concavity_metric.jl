@@ -22,14 +22,15 @@ at most 1e150 from the middle of their range on each axis); otherwise
 """
 function compute_concavity_metric(
     info::EdgeClassifyInfo,
-    x_um::AbstractVector{<:Real},
-    y_um::AbstractVector{<:Real};
+    x_in::AbstractVector{<:Real},
+    y_in::AbstractVector{<:Real};
     buffer_um::Float64 = 2.0,
     asym_R_nm::Float64 = 1000.0,
     asym_gate::Float64 = 0.20,
     rho_lo::Float64 = 200.0,
     intracellular_dense_threshold::Float64 = 0.8,
 )
+    x_um = collect(Float64, x_in); y_um = collect(Float64, y_in)
     n = length(x_um)
     n == info.n_emitters ||
         throw(ArgumentError("x_um/y_um length must match info.n_emitters"))
@@ -54,7 +55,7 @@ function compute_concavity_metric(
     end
     tree = _kdtree(Xorig)
 
-    K_density = 128
+    K_density = min(128, n - 1)            # small clouds: every other point
     rho_all = _knn_K_density(Xorig, K_density, tree)
 
     asym_R_um = asym_R_nm / 1000
