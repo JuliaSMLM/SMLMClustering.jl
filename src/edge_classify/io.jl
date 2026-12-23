@@ -111,7 +111,7 @@ function _write_polygon_loops_tsv(path::AbstractString, info::EdgeClassifyInfo)
     open(path, "w") do io
         println(io, "# schema_version: ", _SCHEMA_VERSION_POLYGON_LOOPS)
         α = info.config.alpha_nm
-        println(io, "# alpha_nm: ", isfinite(α) ? round(Int, α) : α)
+        println(io, "# alpha_nm: ", round(α) == α && abs(α) < 1e15 ? Int(α) : α)
         println(io, "# loop_count: ", length(info.loops))
         println(io, "loop_id\tvertex_id\tx_um\ty_um")
         for (lid, verts) in enumerate(info.loops)
@@ -159,7 +159,7 @@ function _git_provenance(repo_root::AbstractString)
 end
 
 function _write_params_json(path::AbstractString, info::EdgeClassifyInfo;
-                            smld_input_meta::Union{Nothing,Dict{String,Any}} = nothing,
+                            smld_input_meta::Union{Nothing,AbstractDict} = nothing,
                             repo_root::AbstractString = pwd())
     sha, clean = _git_provenance(repo_root)
     input_block = smld_input_meta === nothing ?

@@ -69,22 +69,15 @@ function compute_concavity_metric(
     suspects = Int[]
     suspect_is_fov_edge = Bool[]
 
-    # Boundary = the DOMINANT cell's outer ring (`cells[1].outer`). `dist_to_outer_um`
-    # is the nearest distance across the whole multi-cell mask, so for a multi-cell FOV
-    # this metric is only meaningful for emitters near the dominant cell — it is
-    # documented as a dominant-cell metric (see the docstring).
+    # Boundary = the DOMINANT cell's outer ring, field-of-view cuts included.
     outer = info.cells[1].outer
     no_outer = length(outer)
 
     @inbounds for i in 1:n
         info.class[i] == :interior || continue
-        # Dominant-cell metric: skip interior emitters of any OTHER cell — they'd be
-        # measured against cells[1].outer (the wrong boundary) and `dist_to_outer_um`
-        # (nearest across the whole mask) would not be their cell's distance.
+        # Dominant-cell metric: skip interior emitters of any other cell.
         _point_in_polygon(x_um[i], y_um[i], outer) || continue
-        d_outer = info.dist_to_outer_um[i]
-        isnan(d_outer) && continue
-        d_outer <= buffer_um || continue
+        _dist_to_polygon(x_um[i], y_um[i], outer) <= buffer_um || continue
         in_void = false
         for vp in void_polys
             if _point_in_polygon(x_um[i], y_um[i], vp)

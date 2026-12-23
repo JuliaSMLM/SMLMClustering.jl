@@ -68,33 +68,36 @@ end
 
 # Boundary rings of a set of counterclockwise triangles, as vertex-index rings with the
 # triangles on their left (outlines counterclockwise, the borders of voids clockwise).
-# `third[(a, b)]` is the vertex across from the directed edge a→b in its triangle, so
-# a→b is a boundary edge when b→a is in no triangle. At its end the ring turns through
-# the triangles around that vertex, from the one it came along to the last one joined
-# to it edge by edge. Where two parts of the set meet only at a vertex, each ring
-# therefore stays with its own part: rings never cross, and they do not depend on the
+# A directed triangle edge a→b is a boundary edge when no triangle holds b→a. Each ring
+# goes once around one connected piece of the empty space, on its right. Where parts of
+# the set meet at a vertex, the ring turns through the empty wedge it arrived along to
+# the next boundary edge: parts that touch are connected there, and the space they
+# enclose between them is a void. So rings never cross, and they do not depend on the
 # order of the points.
-function _trace_boundary_loops(triangles::Vector{NTuple{3,Int}})
-    third = Dict{Tuple{Int,Int},Int}()
-    for (i, j, k) in triangles
-        third[(i, j)] = k; third[(j, k)] = i; third[(k, i)] = j
+function _trace_boundary_loops(triangles::Vector{NTuple{3,Int}}, points)
+    sides(t) = ((t[1], t[2]), (t[2], t[3]), (t[3], t[1]))
+    held = Set(e for t in triangles for e in sides(t))
+    out = Dict{Int,Vector{Int}}()                    # vertex → ends of its boundary edges
+    for (a, b) in held
+        (b, a) in held || push!(get!(out, a, Int[]), b)
     end
-    function next_vertex(u, v)
-        w = third[(u, v)]
-        while haskey(third, (w, v))
-            w = third[(w, v)]
-        end
-        return w
+    # Whether v→w1 comes before v→w2, turning counterclockwise from v→u (exact).
+    function before(u, v, w1, w2)
+        o(a, b) = AdaptivePredicates.orient2(points[v], points[a], points[b])
+        half(w) = (s = o(u, w); s > 0 ? 1 : s == 0 ? 2 : 3)
+        h1, h2 = half(w1), half(w2)
+        return h1 != h2 ? h1 < h2 : o(w1, w2) > 0
     end
     used = Set{Tuple{Int,Int}}()
     loops = Vector{Vector{Int}}()
-    for t in triangles, e in ((t[1], t[2]), (t[2], t[3]), (t[3], t[1]))
-        (haskey(third, (e[2], e[1])) || e in used) && continue
+    for t in triangles, e in sides(t)
+        ((e[2], e[1]) in held || e in used) && continue
         loop = Int[]
         while !(e in used)
             push!(used, e)
             push!(loop, e[1])
-            e = (e[2], next_vertex(e...))
+            u, v = e
+            e = (v, reduce((w1, w2) -> before(u, v, w2, w1) ? w2 : w1, out[v]))
         end
         push!(loops, loop)
     end
@@ -105,7 +108,7 @@ end
 # the lexicographically smallest vertex, so equal-area loops cannot reorder across runs
 # or Julia versions.
 function _boundary_polygons(points, kept::Vector{NTuple{3,Int}})
-    polys = [[points[v] for v in loop] for loop in _trace_boundary_loops(kept)]
+    polys = [[points[v] for v in loop] for loop in _trace_boundary_loops(kept, points)]
     return sort!(polys; by = p -> (-abs(_polygon_area(p)), minimum(p)), alg = MergeSort)
 end
 

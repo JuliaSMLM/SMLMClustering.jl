@@ -91,4 +91,11 @@ using SMLMClustering
         part = build_mask(rings; keep_internal = true, min_cell_frac = 0, min_hole_frac = 0.5)
         @test length(part) == 2 && region_area(part) == 100 - 64 + 36
     end
+
+    @testset "a ring one floating-point step high" begin
+        lo = prevfloat(1.0)
+        m = build_mask([[(0.0, lo), (1.0, lo), (0.0, 1.0)]])
+        @test length(m) == 1 && region_area(m) > 0
+    end
+
 end

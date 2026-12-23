@@ -10,6 +10,7 @@ source is the docstrings in `src/`. See `README.md` for user-facing narrative.
 The package exposes three parallel entry points:
 - **`cluster(smld, cfg)`** — labeling backends (DBSCAN, precision DBSCAN, HDBSCAN, hierarchical, Voronoi, MRF density, point hysteresis). Writes per-emitter cluster labels onto a deep-copied SMLD.
 - **`cluster_statistics(smld, cfg)`** — read-only spatial-statistic backends (Hopkins, ...). Returns the input SMLD reference unchanged.
+- **`classify_emitters(smld, cfg)`** — edge / membrane / interior classification. Returns a new SMLD carrying the cell mask in its metadata.
 
 See "Sibling entry point — `cluster_statistics`" below for the full asymmetry table.
 
@@ -42,7 +43,7 @@ Shared fields expected on every concrete subtype:
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `min_points` | `Int` | `5` | Minimum cluster size (noise threshold) |
+| `min_points` | `Int` | `5` | Minimum cluster size (HDBSCAN: core-distance neighbor count; `min_cluster_size` sets the size) |
 | `use_3d` | `Bool` | `false` | Include z-coordinate |
 | `per_dataset` | `Bool` | `true` | Cluster within each dataset independently |
 | `remove_unclustered` | `Bool` | `false` | Drop noise emitters from output |
@@ -91,7 +92,7 @@ DBSCANConfig(eps_nm=100.0, min_points=3, use_3d=true)
 |-------|------|---------|---------|
 | `min_points` | `Int` | `5` | core-distance neighbor count *k* (density-smoothing scale) |
 | `min_cluster_size` | `Int` or `Nothing` | `nothing` | minimum cluster size in the condensed tree; falls back to `min_points` when `nothing` |
-| `knn_graph_k` | `Int` | `30` | neighbors per point in the sparse kNN graph the MST is started from; affects speed only, not the labels |
+| `knn_graph_k` | `Int` | `30` | neighbors per point in the sparse kNN graph the MST is started from; affects speed only, not the clusters |
 | `cluster_selection_method` | `Symbol` | `:eom` | flat extraction: `:eom` (excess of mass) or `:leaf` |
 | `allow_single_cluster` | `Bool` | `false` | allow the root to be selected as a single cluster |
 | `halo_trim_frac` | `Float64` | `0.10` | trim weakly-attached halo points (fell near a cluster's birth) to noise so members track the cluster's physical extent; `0` disables (raw HDBSCAN* subtree labels) |
@@ -117,7 +118,7 @@ HDBSCANConfig(min_points=8, min_cluster_size=20)
 
 **Source:** `src/backends/hierarchical.jl`
 **Algorithm:** Agglomerative hierarchical clustering via `Clustering.hclust` + `Clustering.cutree`
-**Library:** Clustering.jl, Distances.jl
+**Library:** Clustering.jl
 
 **Fields:**
 
@@ -342,7 +343,6 @@ run after FrameConnect / BaGoL (which use `track_id`, leaving `id` free).
 |---------|------|
 | `SMLMData` | `BasicSMLD`, emitter types, `AbstractSMLMConfig`, `AbstractSMLMInfo` |
 | `Clustering` | `hclust`, `cutree` (hierarchical backend) |
-| `Distances` | `pairwise(Euclidean(), X; dims=2)` for hierarchical distance matrix |
 | `DelaunayTriangulation` | Voronoi tessellation and Delaunay adjacency (Voronoi/MRF backends) |
 | `AdaptivePredicates` | Exact geometric predicates for EdgeClassify's built-in alpha-shape Delaunay |
 | `NearestNeighbors` | KDTree neighbor queries (most backends and EdgeClassify) |
@@ -524,14 +524,14 @@ Abstract supertype; each strategy is a concrete subtype dispatched as a
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `alpha_nm` | `Float64` | 300 (kde: 600) | floor of the per-cell cap on the alpha-shape circumradius; the fixed alpha when `alpha_adaptive=false` (nm) |
+| `alpha_nm` | `Float64` | 300 (kde: 600) | floor of the cap on the alpha-shape circumradius; the fixed alpha when `alpha_adaptive=false` (nm) |
 | `membrane_nm` | `Float64` | 100 | membrane band width (nm) |
 | `fov_trunc_tol_nm` | `Float64` | 150 | FOV-truncation tolerance (nm) |
 | `core_frac` | `Float64` | 0.10 | relative-density gate: drop points below this fraction of the median neighbor count (`0` disables) |
 | `core_radius_nm` | `Float64` | 600 | neighborhood radius of that gate (nm) |
 | `alpha_adaptive` | `Bool` | `true` | alpha per triangle from the local point spacing |
-| `alpha_knn` | `Int` | 5 | neighbor count for the local spacing |
-| `alpha_scale` | `Float64` | 2.0 | multiplier on the local and the per-cell median spacing |
+| `alpha_knn` | `Int` | 5 | neighbor count for the local spacing; should exceed the localizations per molecule |
+| `alpha_scale` | `Float64` | 2.0 | multiplier on the local spacing and on its median over the gated localizations |
 | `keep_internal` | `Bool` | `false` | keep internal holes (else solid cells) |
 | `min_cell_frac` | `Float64` | 1/3 | drop cells smaller than this fraction of the largest |
 | `min_hole_frac` | `Float64` | 0 | with `keep_internal`, drop holes smaller than this fraction of their cell |

@@ -62,7 +62,7 @@ circumradius is at most
 
 where `s = alpha_scale`, ``\tilde d_\text{local}(T)`` is the median `alpha_knn`-th
 nearest-neighbor spacing of `T`'s three vertices, ``\tilde d_\text{cell}`` is that
-spacing's per-cell median, and ``\alpha_\text{nm} = alpha_nm``. The **local** term (first
+spacing's median over all gated localizations, and ``\alpha_\text{nm} = alpha_nm``. The **local** term (first
 argument) scales to the local point spacing (∝ 1/√ρ): α shrinks where the cloud is dense —
 carving real concavities — and grows where it is sparse — bridging inter-clump gaps. The
 **conservative envelope** (second argument) caps how far α can grow, rejecting
@@ -71,7 +71,21 @@ to hold a genuinely diffuse cell background together. Because it is a `min`, the
 only *remove* triangles from the local shape, never add bridges. Setting
 `alpha_adaptive = false` uses a single fixed α = `alpha_nm`.
 
+!!! warning "Many localizations per molecule"
+    `alpha_knn` should exceed the number of localizations per molecule. When most molecules
+    have more, the default 5th-neighbor distance is the localization precision and not the
+    spacing of molecules, the triangles between molecules are dropped, and the mask can break
+    into specks: on a simulated cell with exactly 8 localizations per molecule the default
+    keeps 21 to 30 % of the cell's localizations. With a varying number, 11 on average, it
+    keeps 87 to 96 %. No error is raised; an outline much smaller than the cell is the sign.
+    Raise `alpha_knn` (25 keeps over 99 % in both), set `alpha_adaptive = false`, or combine
+    repeated localizations first.
+
 ### Multi-cell mask
+
+The loops are the borders of the empty space around and inside the kept triangles. Parts
+of the shape that touch at a point are connected there, and space they enclose between
+them is a void.
 
 `build_mask` turns the kept loops into a `MultiCellMask` (a `Vector{CellPolygon}`): it
 splits self-touching loops into simple rings, groups outer rings with any enclosed holes
@@ -109,7 +123,7 @@ Fixed multi-K k-NN density gate → multi-scale alpha-shape mask → point-in-re
 | `core_frac` | 0.10 | — | relative-density gate: drop < frac × median (`0` disables) |
 | `core_radius_nm` | 600 | nm | relative-gate neighborhood radius |
 | `alpha_adaptive` | `true` | — | multi-scale α (local carver ∩ per-cell envelope) |
-| `alpha_knn` | 5 | — | k for the adaptive-α length scale |
+| `alpha_knn` | 5 | — | k for the adaptive-α length scale; should exceed the localizations per molecule |
 | `alpha_scale` | 2.0 | — | ×local k-NN (carver) and ×cell-median (envelope) |
 | `keep_internal` | `false` | — | keep internal holes (else solid cells) |
 | `min_cell_frac` | 1/3 | — | drop cells < frac × largest (`0` keeps all) |
@@ -181,7 +195,7 @@ what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then
     isolated (a region inside a cell, a cell that fills the field, or data already filtered
     for isolated points), the left base can lie above half the mode's density, and the rim
     of the cell, where the density is about half, is cut off: 64 % of the outer 100 nm of a
-    simulated 5 µm disk at 3000 localizations per µm². Check the outline, or use
+    simulated disk of 5 µm radius at 3000 localizations per µm². Check the outline, or use
     `OuterPolygonConfig`.
 
 The defaults (notably `alpha_nm = 600`, vs. the polygon default of 300) are tuned for dSTORM

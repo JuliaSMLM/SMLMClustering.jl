@@ -126,7 +126,9 @@ function _hilbert_order(px::AbstractVector{Float64}, py::AbstractVector{Float64}
         gy = isfinite(g) ? UInt32(clamp(round(g), 0.0, Float64(side))) : UInt32(0)
         keys[q] = _hilbert_d2xy_inv(order, gx, gy)
     end
-    perm = sortperm(keys)
+    # Points with the same key go by coordinates, so the order (and with it the diagonal
+    # chosen for cocircular points, such as a grid) depends only on the set of points.
+    perm = sortperm([(keys[q], px[i], py[i]) for (q, i) in enumerate(ids)])
     return ids[perm]
 end
 

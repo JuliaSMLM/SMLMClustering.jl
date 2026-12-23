@@ -52,7 +52,7 @@ function classify_emitters(x_um::AbstractVector{<:Real}, y_um::AbstractVector{<:
         throw(ArgumentError("fov_um requires ymin < ymax (got $(fov[3]) >= $(fov[4]))"))
     validate(cfg)
     t0 = time_ns()
-    x = collect(Float64, x_um); y = collect(Float64, y_um)
+    x = Float64.(x_um) .+ 0.0; y = Float64.(y_um) .+ 0.0     # -0.0 and 0.0 are one coordinate
     _check_coords(x, y)                   # finite, in range: see _check_coords
     raw = _classify(x, y, fov, cfg)
     return _build_info(raw, cfg, fov, t0)

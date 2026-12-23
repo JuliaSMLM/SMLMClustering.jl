@@ -22,6 +22,12 @@ abstract type AbstractEdgeClassifyConfig <: SMLMData.AbstractSMLMConfig end
 
 Point-in-region vs the multi-cell alpha-shape mask on the multi-K-density-gated set,
 plus a `membrane_nm` band.
+
+`alpha_knn` should exceed the number of localizations per molecule. When most molecules
+have more, the 5th-neighbor distance (the default) is the localization precision, not the
+spacing of molecules, and the mask can break into specks that hold a small part of the
+cell, without an error. Raise `alpha_knn` (25 for about 10 per molecule) or set
+`alpha_adaptive = false`.
 """
 Base.@kwdef struct OuterPolygonConfig <: AbstractEdgeClassifyConfig
     alpha_nm::Float64          = 300.0
@@ -33,7 +39,7 @@ Base.@kwdef struct OuterPolygonConfig <: AbstractEdgeClassifyConfig
     core_frac::Float64         = 0.10        # relative-density gate (0 disables)
     core_radius_nm::Float64    = 600.0       # gate neighborhood radius
     alpha_adaptive::Bool       = true        # multi-scale α (local carver ∩ per-cell envelope)
-    alpha_knn::Int             = 5           # k for the adaptive-α length scale
+    alpha_knn::Int             = 5           # k for the adaptive-α length scale (see docstring)
     alpha_scale::Float64       = 2.0         # ×local k-NN (carver) and ×cell-median (envelope)
     keep_internal::Bool        = false       # keep internal holes (else solid cells)
     min_cell_frac::Float64     = 1/3         # drop cells < frac × largest (0 keeps all)
@@ -52,6 +58,12 @@ and positive, and the footprint raster (bins of `footprint_bin_um` spanning the
 localizations, clamped to the field of view widened by one field width on each
 side) may have at most 2^26 bins; otherwise `classify_emitters` raises
 `ArgumentError`.
+
+`alpha_knn` should exceed the number of localizations per molecule. When most molecules
+have more, the 5th-neighbor distance (the default) is the localization precision, not the
+spacing of molecules, and the mask can break into specks that hold a small part of the
+cell, without an error. Raise `alpha_knn` (25 for about 10 per molecule) or set
+`alpha_adaptive = false`.
 """
 Base.@kwdef struct KdeValleyConfig <: AbstractEdgeClassifyConfig
     alpha_nm::Float64          = 600.0
@@ -68,7 +80,7 @@ Base.@kwdef struct KdeValleyConfig <: AbstractEdgeClassifyConfig
     core_frac::Float64         = 0.10        # relative-density gate (0 disables)
     core_radius_nm::Float64    = 600.0       # gate neighborhood radius
     alpha_adaptive::Bool       = true        # multi-scale α (local carver ∩ per-cell envelope)
-    alpha_knn::Int             = 5           # k for the adaptive-α length scale
+    alpha_knn::Int             = 5           # k for the adaptive-α length scale (see docstring)
     alpha_scale::Float64       = 2.0         # ×local k-NN (carver) and ×cell-median (envelope)
     keep_internal::Bool        = false       # keep internal holes (else solid cells)
     min_cell_frac::Float64     = 1/3         # drop cells < frac × largest (0 keeps all)

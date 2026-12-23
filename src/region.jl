@@ -103,6 +103,7 @@ function _interior_point(ring::Vector{NTuple{2,Float64}})
     ys = sort!(unique(last.(ring)))
     k = argmax(diff(ys))
     y = ys[k] / 2 + ys[k + 1] / 2
+    y < ys[k + 1] || (y = ys[k])          # adjacent floating-point heights: no value between
     xs = Float64[]
     n = length(ring)
     for i in 1:n
@@ -158,9 +159,10 @@ function build_mask(loops::AbstractVector; keep_internal::Bool = false,
     n = length(simple)
     area = _ring_area.(simple)
     inner = _interior_point.(simple)
-    # inside[i, j]: ring i lies inside ring j.
-    inside = [area[i] < area[j] && _point_in_polygon(inner[i]..., simple[j]) for i in 1:n, j in 1:n]
-    depth = [count(view(inside, i, :)) for i in 1:n]
+    # The rings that ring i lies inside.
+    around = [[j for j in 1:n if area[i] < area[j] && _point_in_polygon(inner[i]..., simple[j])]
+              for i in 1:n]
+    depth = length.(around)
     # Holes below min_hole_frac × their cell's outer area are filled: this separates real
     # internal voids (kept) from sub-cell texture like inter-cluster gaps carved by the
     # adaptive α-shape. Without keep_internal every hole is filled.
@@ -168,16 +170,16 @@ function build_mask(loops::AbstractVector; keep_internal::Bool = false,
     filled = falses(n)
     for j in 1:n
         isodd(depth[j]) || continue
-        i = findfirst(i -> inside[j, i] && depth[i] == depth[j] - 1, 1:n)
-        if i !== nothing && keep_internal && area[j] >= min_hole_frac * area[i]
-            push!(kept_holes[i], j)
+        k = findfirst(i -> depth[i] == depth[j] - 1, around[j])
+        if k !== nothing && keep_internal && area[j] >= min_hole_frac * area[around[j][k]]
+            push!(kept_holes[around[j][k]], j)
         else
             filled[j] = true
         end
     end
     cells = CellPolygon[]
     for i in 1:n
-        (iseven(depth[i]) && !any(j -> inside[i, j] && filled[j], 1:n)) || continue
+        (iseven(depth[i]) && !any(j -> filled[j], around[i])) || continue
         push!(cells, CellPolygon(simple[i], simple[kept_holes[i]]))
     end
     isempty(cells) && return cells
