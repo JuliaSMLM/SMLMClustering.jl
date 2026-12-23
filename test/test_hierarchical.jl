@@ -56,4 +56,19 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test_throws ErrorException cluster(smld, cfg)
     end
 
+    @testset "same clusters far from zero" begin
+        # Coordinates that are multiples of 2^-20 µm shift exactly by 2^20 µm.
+        rng = Xoshiro(3)
+        pts = [(rand(rng, 0:2^21) / 2^20, rand(rng, 0:2^21) / 2^20) for _ in 1:400]
+        labels = map((0.0, 2.0^20)) do s
+            em = [Emitter2DFit{Float64}(x + s, y + s, 1000.0, 10.0, 0.01, 0.01, 50.0, 2.0;
+                                        frame = 1, dataset = 1) for (x, y) in pts]
+            smld = BasicSMLD(em, IdealCamera(1:64, 1:64, 0.1), 1, 1, Dict{String,Any}())
+            out, _ = cluster(smld, HierarchicalConfig(cut_threshold = 40.0, linkage = :single, min_points = 2))
+            [e.id for e in out.emitters]
+        end
+        @test maximum(labels[1]) > 10
+        @test labels[1] == labels[2]
+    end
+
 end

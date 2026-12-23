@@ -34,12 +34,11 @@ precisions — `√(σ_x·σ_y)` in 2D, `∛(σ_x·σ_y·σ_z)` in 3D.
 
 For a group of localizations the backend:
 
-1. Builds a **neighbor cache** — a KD-tree range query out to
-   `max_radius = nsigma · 2 · maxᵢ σ_eff,ᵢ` (a superset that provably contains every
-   pair that could pass the threshold), storing each candidate pair `(i, j)` with its
-   raw Euclidean distance. The range queries are threaded.
-2. **Re-thresholds** the cached pairs with `d < nsigma·(σ_eff_i + σ_eff_j)` to get
-   the active edge set.
+1. Searches a KD-tree from each point out to `2 · nsigma · σ_eff,ᵢ` for neighbors no
+   less precise than itself, so every pair that can pass the threshold is found from its
+   less precise point, and one badly fitted localization does not widen every search.
+   The searches are threaded.
+2. Keeps the pairs with `d < nsigma·(σ_eff_i + σ_eff_j)`: the active edge set.
 3. **Labels** the active graph:
    - the **core-point** rule (`min_points ≥ 1`, the config path): the classical
      (self-inclusive) `minPts`, identical to [DBSCAN](@ref) — a point is a *core point*
