@@ -92,7 +92,7 @@ cfg = VoronoiConfig(
   `smld_out` entirely.
 - `info::ClusterInfo` — run summary with `algorithm = :voronoi`. Useful fields:
   `n_locs_in`, `n_clustered` (emitters with `id > 0`), `n_noise` (`id == 0`),
-  `n_clusters`, `cluster_sizes` (size of cluster `k` at `cluster_sizes[k]`), and
+  `n_clusters`, `cluster_sizes` (in cluster-id order, dataset after dataset), and
   `elapsed_s`.
 
 ```julia

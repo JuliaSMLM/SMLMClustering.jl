@@ -87,7 +87,12 @@ patch-interior detection at the cost of some boundary blur. Default
 - `regime_gaussians::Union{Nothing, NamedTuple} = nothing`: optional calibrated
   Gaussian emission model `(means, vars, weights)` in log-density space. When
   provided, GMM is bypassed but soft unaries are preserved, so the Potts prior
-  can still flip borderline interior points.
+  can still flip borderline interior points. With a soft model (this one or the
+  automatic fit), a foreground component wider than the background's also has the
+  higher weighted density far below the background's mean, so localizations much
+  sparser than the background, such as those outside a cell, can come out as
+  foreground. Remove them first, or use `regime_thresholds`, whose regimes are
+  intervals of density.
 - `density_estimator::Symbol = :voronoi`: per-emitter density estimator.
   `:voronoi` uses 1/Voronoi-cell-area; `:knn` uses k / (π · r_k²) where
   `r_k` is the `density_k`-th nearest-neighbor distance.
@@ -591,6 +596,10 @@ more like a spatial hidden-state model: an emitter slightly below the
 foreground/background decision boundary can still become foreground when its
 neighbors provide enough Potts support.
 
+Densities are computed over all of `smld`, without a per-dataset split. Datasets that
+overlap in space add their densities, so calibrate on one dataset when the config
+clusters each dataset separately, which is its default.
+
 See also: [`calibrate_regime_thresholds`](@ref), [`MRFDensityClusterConfig`](@ref).
 """
 function calibrate_regime_gaussians(smld::SMLMData.BasicSMLD;
@@ -651,7 +660,9 @@ fixing the regime boundary at the value learned from a higher-quality fit.
 
 # Arguments
 - `smld::SMLMData.BasicSMLD`: the calibration ROI. The helper computes
-  per-emitter log densities globally (no per-dataset split — the returned
+  per-emitter log densities globally (no per-dataset split, so datasets that
+  overlap in space add their densities: calibrate on one dataset when the config
+  clusters each dataset separately, its default — the returned
   thresholds are a single global vector that applies uniformly across all
   groups when passed to `MRFDensityClusterConfig.regime_thresholds`).
 - `n_regimes::Int = 2`: number of density regimes (≥ 2). Returns

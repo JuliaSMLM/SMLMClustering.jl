@@ -120,10 +120,11 @@ datasets with ≫10,000 localizations per group. Supports 2D and 3D.
 
 **Unit convention for `cut_threshold`:** for distance-based linkages
 (`:single`, `:complete`, `:average`) the value is in **nanometers** and is
-converted to μm internally. For `:ward` the dendrogram height is a
-variance-increase cost (roughly μm²) and is passed through without conversion —
-there is no meaningful nm interpretation under Ward, which is why `n_clusters`
-is usually the cleaner choice for Ward.
+converted to μm internally. For `:ward` the value is a height in **μm**, passed
+through without conversion: joining clusters of n and m points whose centroids are
+a distance d apart has height `d·√(2nm/(n+m))`, which is d for two single points
+and grows with cluster size. So a Ward height is not a spacing between points, which
+is why `n_clusters` is usually the cleaner choice for Ward.
 
 ### MRF density-regime
 
@@ -241,7 +242,9 @@ Edge cases (empty group, `n_samples > n_points`, zero-extent bbox) return
 the uniform reference points are drawn over the data bounding box, so data that is
 uniform *inside a cell boundary* reads as falsely clustered. Pass a `region` polygon to
 confine the reference points to the actual domain — supply one explicitly, or use
-`:metadata` to read EdgeClassify's `edge_outer_polygon` straight off the SMLD:
+`:metadata` to read EdgeClassify's mask (`edge_cells`) straight off the SMLD. Drop the
+localizations outside the region first (for `:metadata`, keep `in_cell(edge_info)`): the
+sampled real points come from all of the data, and sparse ones outside bias `H` low.
 
 ```julia
 cfg = HopkinsConfig(n_samples = 100, region = edge_info.outer_polygon)  # explicit
@@ -280,8 +283,8 @@ Groups containing exact-duplicate (x,y) coordinates raise `ArgumentError`.
 | `n_clustered` | `Int` | Localizations assigned to a cluster (`id > 0`) |
 | `n_noise` | `Int` | Noise localizations (`id == 0`) |
 | `n_clusters` | `Int` | Number of distinct clusters |
-| `cluster_sizes` | `Vector{Int}` | Size of each cluster, indexed by cluster id |
-| `algorithm` | `Symbol` | `:dbscan`, `:voronoi`, or `:hierarchical` |
+| `cluster_sizes` | `Vector{Int}` | Size of each cluster, in cluster-id order, dataset after dataset |
+| `algorithm` | `Symbol` | `:dbscan`, `:precision_dbscan`, `:hdbscan`, `:hierarchical`, `:voronoi`, `:mrf_density`, or `:point_hysteresis` |
 | `elapsed_s` | `Float64` | Wall-clock time of the `cluster` call (seconds) |
 
 ## ClusterStatisticsInfo fields
@@ -303,7 +306,8 @@ ergonomic while preserving the full result.
 
 ## Shared config fields
 
-Every backend config struct carries these fields with the same defaults:
+The labeling configs carry these fields. `PointHysteresisConfig` defaults to
+`min_points = 100` and `per_dataset = false`; the others use the defaults below:
 
 | Field | Default | Meaning |
 |-------|---------|---------|
@@ -323,8 +327,7 @@ using Pkg
 Pkg.add("SMLMClustering")
 ```
 
-For the development version (or before the package is registered in the General
-registry):
+For the development version:
 
 ```julia
 Pkg.add(url="https://github.com/JuliaSMLM/SMLMClustering.jl")

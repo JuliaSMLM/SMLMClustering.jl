@@ -7,8 +7,8 @@ source is the docstrings in `src/`. See `README.md` for user-facing narrative.
 
 ## Entry points
 
-The package exposes two parallel entry points:
-- **`cluster(smld, cfg)`** — labeling backends (DBSCAN, Hierarchical, Voronoi). Writes per-emitter cluster labels onto a deep-copied SMLD.
+The package exposes three parallel entry points:
+- **`cluster(smld, cfg)`** — labeling backends (DBSCAN, precision DBSCAN, HDBSCAN, hierarchical, Voronoi, MRF density, point hysteresis). Writes per-emitter cluster labels onto a deep-copied SMLD.
 - **`cluster_statistics(smld, cfg)`** — read-only spatial-statistic backends (Hopkins, ...). Returns the input SMLD reference unchanged.
 
 See "Sibling entry point — `cluster_statistics`" below for the full asymmetry table.
@@ -91,7 +91,7 @@ DBSCANConfig(eps_nm=100.0, min_points=3, use_3d=true)
 |-------|------|---------|---------|
 | `min_points` | `Int` | `5` | core-distance neighbor count *k* (density-smoothing scale) |
 | `min_cluster_size` | `Int` or `Nothing` | `nothing` | minimum cluster size in the condensed tree; falls back to `min_points` when `nothing` |
-| `knn_graph_k` | `Int` | `30` | neighbors per point in the sparse kNN graph used to build the MST |
+| `knn_graph_k` | `Int` | `30` | neighbors per point in the sparse kNN graph the MST is started from; affects speed only, not the labels |
 | `cluster_selection_method` | `Symbol` | `:eom` | flat extraction: `:eom` (excess of mass) or `:leaf` |
 | `allow_single_cluster` | `Bool` | `false` | allow the root to be selected as a single cluster |
 | `halo_trim_frac` | `Float64` | `0.10` | trim weakly-attached halo points (fell near a cluster's birth) to noise so members track the cluster's physical extent; `0` disables (raw HDBSCAN* subtree labels) |
@@ -99,7 +99,7 @@ DBSCANConfig(eps_nm=100.0, min_points=3, use_3d=true)
 | `per_dataset` | `Bool` | `true` | Per-dataset namespacing |
 | `remove_unclustered` | `Bool` | `false` | Drop noise emitters |
 
-**Validation:** `min_points >= 1`, `knn_graph_k >= 1`, `cluster_selection_method ∈ {:eom, :leaf}`, and an effective `min_cluster_size >= 2` (after the `nothing → min_points` fallback). A too-small kNN graph self-repairs by bridging disconnected components.
+**Validation:** `min_points >= 1`, `knn_graph_k >= 1`, `cluster_selection_method ∈ {:eom, :leaf}`, and an effective `min_cluster_size >= 2` (after the `nothing → min_points` fallback).
 
 **Returned metadata:** `smld_out.metadata["hdbscan_cluster_persistence"]` and `["hdbscan_cluster_lambda_birth"]` — per-cluster, concatenated across datasets in `per_dataset` order.
 
@@ -142,10 +142,10 @@ groups with ≫10,000 localizations.
 
 **`cut_threshold` unit convention:** for distance-based linkages (`:single`,
 `:complete`, `:average`) the value is in **nanometers** and is converted to μm
-internally (`h = cut_threshold / 1000.0`). For `:ward` the dendrogram height is a
-variance-increase cost (roughly μm²) and is passed through without conversion —
-there is no meaningful nm interpretation under Ward, which is why `n_clusters` is
-usually the cleaner choice for Ward.
+internally (`h = cut_threshold / 1000.0`). For `:ward` the value is a height in **μm**,
+passed through without conversion: joining clusters of n and m points with centroids a
+distance d apart has height `d·√(2nm/(n+m))`, so it grows with cluster size and is not
+a spacing between points. `n_clusters` is usually the cleaner choice for Ward.
 
 **Constructor:**
 ```julia
@@ -312,7 +312,7 @@ PointHysteresisConfig(graph_k=12, min_points=50)
 | `n_noise` | `Int` | Localizations with `id == 0` |
 | `n_clusters` | `Int` | Distinct clusters formed |
 | `cluster_sizes` | `Vector{Int}` | Size of cluster `k` at index `k`; length = `n_clusters` |
-| `algorithm` | `Symbol` | `:dbscan`, `:hdbscan`, `:hierarchical`, `:voronoi`, `:mrf_density`, or `:point_hysteresis` |
+| `algorithm` | `Symbol` | `:dbscan`, `:precision_dbscan`, `:hdbscan`, `:hierarchical`, `:voronoi`, `:mrf_density`, or `:point_hysteresis` |
 | `elapsed_s` | `Float64` | Wall-clock time of the `cluster` call (seconds) |
 
 **`cluster_sizes` convention:** When `per_dataset = true`, sizes from all datasets are
@@ -341,11 +341,11 @@ run after FrameConnect / BaGoL (which use `track_id`, leaving `id` free).
 | Package | Role |
 |---------|------|
 | `SMLMData` | `BasicSMLD`, emitter types, `AbstractSMLMConfig`, `AbstractSMLMInfo` |
-| `Clustering` | `dbscan`, `hclust`, `cutree` |
+| `Clustering` | `hclust`, `cutree` (hierarchical backend) |
 | `Distances` | `pairwise(Euclidean(), X; dims=2)` for hierarchical distance matrix |
 | `DelaunayTriangulation` | Voronoi tessellation and Delaunay adjacency (Voronoi/MRF backends) |
 | `AdaptivePredicates` | Exact geometric predicates for EdgeClassify's built-in alpha-shape Delaunay |
-| `NearestNeighbors` | KDTree NN queries for the Hopkins backend |
+| `NearestNeighbors` | KDTree neighbor queries (most backends and EdgeClassify) |
 | `Random` | Seeded RNG (`Xoshiro`) for reproducible Hopkins repeats |
 | `Statistics` | `median` for the Voronoi-density summary statistic |
 
@@ -414,7 +414,7 @@ descriptive key. Hopkins per-dataset vector goes under `:hopkins_per_dataset`.
 | `seed` | `Union{Int,Nothing}` | `nothing` | RNG seed for reproducibility |
 | `use_3d` | `Bool` | `false` | Include z-coordinate |
 | `per_dataset` | `Bool` | `true` | Compute per dataset and aggregate |
-| `region` | `Nothing` / `Symbol` / polygon / `Dict{Int,polygon}` | `nothing` | observation window for the uniform reference points (2D). `nothing` = data bbox; a `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; `:metadata` = use `smld.metadata["edge_outer_polygon"]` (from `classify_emitters`); `Dict(dataset_id=>polygon)` = per dataset. Corrects false "clustered" on non-convex domains; incompatible with `use_3d=true` |
+| `region` | `Nothing` / `Symbol` / polygon / `Vector{CellPolygon}` / `Dict{Int,polygon}` | `nothing` | observation window for the uniform reference points (2D). `nothing` = data bbox; a `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; a `Vector{CellPolygon}` = inside its cells; `:metadata` = use `smld.metadata["edge_cells"]`, else `["edge_outer_polygon"]` (from `classify_emitters`); `Dict(dataset_id=>polygon)` = per dataset. Corrects false "clustered" on non-convex domains; incompatible with `use_3d=true` |
 
 **Validation:** `n_samples >= 1`, `random_repeats >= 1`, `n_samples <= n_points` per group
 (violations within a group return NaN for that group rather than erroring).
@@ -509,26 +509,32 @@ LocalContrastFeature(density_k=20, background_k=200)
 
 ## Sibling entry point — `classify_emitters`
 
-`classify_emitters(smld, cfg) -> (smld, EdgeClassifyInfo)` is a third **read-only**
-sibling (alongside `cluster` / `cluster_statistics`) that classifies each emitter as
-`:outside` / `:membrane` / `:interior`. The concrete config type selects the strategy
-by dispatch. The coordinate form `classify_emitters(x_um, y_um, cfg; fov_um) ->
-EdgeClassifyInfo` is the core; the SMLD form mirrors the class into
-`smld.metadata["edge_classify_class"]` (`Vector{String}`) and returns the smld
-pass-through. Artifact writing is a separate step:
-`write_edge_artifacts(leaf, info, x_um, y_um; condition, cell)`.
+`classify_emitters(smld, cfg) -> (smld_out, EdgeClassifyInfo)` classifies each emitter as
+`:outside` / `:membrane` / `:interior`. The concrete config type selects the strategy by
+dispatch. The coordinate form `classify_emitters(x_um, y_um, cfg; fov_um) ->
+EdgeClassifyInfo` is the core. The SMLD form returns a new SMLD whose metadata carries the
+mask geometry, `metadata["edge_cells"]` (`Vector{CellPolygon}`) and
+`metadata["edge_outer_polygon"]`; the per-emitter class is only in `info.class`. Artifact
+writing is a separate step: `write_edge_artifacts(leaf, info, x_um, y_um; condition, cell)`.
 
 ### `AbstractEdgeClassifyConfig <: SMLMData.AbstractSMLMConfig`
 
 Abstract supertype; each strategy is a concrete subtype dispatched as a
-`classify_emitters` method. Shared geometry fields on every subtype:
+`classify_emitters` method. Fields on every subtype:
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `alpha_nm` | `Float64` | 300 (kde: 600) | alpha-shape circumradius |
+| `alpha_nm` | `Float64` | 300 (kde: 600) | floor of the per-cell cap on the alpha-shape circumradius; the fixed alpha when `alpha_adaptive=false` (nm) |
 | `membrane_nm` | `Float64` | 100 | membrane band width (nm) |
-| `reflect_radius_nm` | `Float64` | 1500 | FOV-reflection band (nm) |
 | `fov_trunc_tol_nm` | `Float64` | 150 | FOV-truncation tolerance (nm) |
+| `core_frac` | `Float64` | 0.10 | relative-density gate: drop points below this fraction of the median neighbor count (`0` disables) |
+| `core_radius_nm` | `Float64` | 600 | neighborhood radius of that gate (nm) |
+| `alpha_adaptive` | `Bool` | `true` | alpha per triangle from the local point spacing |
+| `alpha_knn` | `Int` | 5 | neighbor count for the local spacing |
+| `alpha_scale` | `Float64` | 2.0 | multiplier on the local and the per-cell median spacing |
+| `keep_internal` | `Bool` | `false` | keep internal holes (else solid cells) |
+| `min_cell_frac` | `Float64` | 1/3 | drop cells smaller than this fraction of the largest |
+| `min_hole_frac` | `Float64` | 0 | with `keep_internal`, drop holes smaller than this fraction of their cell |
 
 ### `EdgeClassifyInfo <: SMLMData.AbstractSMLMInfo`
 
@@ -537,26 +543,21 @@ Abstract supertype; each strategy is a concrete subtype dispatched as a
 | Field | Type | Meaning |
 |-------|------|---------|
 | `class` | `Vector{Symbol}` | authoritative per-emitter class (`:outside`/`:membrane`/`:interior`) |
-| `inside_outer` | `BitVector` | **geometric** containment in the *classification* loop `loops[1]` |
-| `dist_to_outer_um` | `Vector{Float64}` | distance to that classification loop; `NaN` if not inside |
-| `outer_polygon` | polygon | **published** boundary: un-reflected footprint alpha-shape, **FOV-clipped** (drawn boundary + Hopkins `region=:metadata` window) |
-| `loops`, `loop_diagnostics` | — | reflected/FOV-augmented loops (`loops[1]` = labeling boundary) + per-loop diagnostics |
-| `config` | concrete config | provenance |
-| `n_outside` / `n_membrane` / `n_interior` | `Int` | class counts |
+| `inside_outer` | `BitVector` | in the mask, its vertices included; equals `class .!= :outside` |
+| `dist_to_outer_um` | `Vector{Float64}` | distance to the nearest boundary segment that is not a field-of-view cut; `NaN` outside |
+| `cells` | `MultiCellMask` | the mask: one `CellPolygon` per cell, largest first |
+| `outer_polygon` | polygon | `cells[1].outer` |
+| `loops`, `loop_diagnostics` | — | raw alpha-shape loops and per-loop diagnostics |
+| `config`, `fov_um`, `truncated_sides`, `runtime_s` | — | provenance |
+| `n_emitters` / `n_outside` / `n_membrane` / `n_interior` | `Int` | counts |
 
-Accessors: `in_cell(info)` (= `class .!= :outside`), `interior_fraction(info)`.
-**Filter on `class`, never `inside_outer`.** For `KdeValleyConfig` the enclosure stage
-folds enclosed background into `:interior` while `inside_outer` stays geometric, so the
-enclosure-recovered set is exactly `class == :interior && inside_outer == false`.
-**Two boundaries:** `outer_polygon` is the published footprint (un-reflected,
-FOV-clipped) used for drawing + the Hopkins window and follows real concavities;
-`loops[1]` is the reflected classification loop that `inside_outer`/`dist`/`membrane`
-are measured against. They coincide when no FOV side is truncated.
+Accessors: `in_cell(info)` (= `class .!= :outside`), `interior_mask(info)`,
+`interior_fraction(info)`.
 
 ### `OuterPolygonConfig <: AbstractEdgeClassifyConfig`
 
 **Source:** `src/edge_classify/classify.jl`
-**Algorithm:** FOV-reflect → multi-K k-NN density gate → alpha-shape outer loop → point-in-polygon + membrane band
+**Algorithm:** multi-K k-NN density gate → relative-density gate → alpha-shape multi-cell mask → point-in-region + membrane band
 **Library:** NearestNeighbors.jl, AdaptivePredicates.jl (built-in pure-Julia Delaunay)
 
 **Extra fields:** `k_list::Tuple{Vararg{Int}}` = `(16, 128)`; `rho_k_thresh::Float64` = `200` (µm⁻²).
@@ -570,10 +571,10 @@ OuterPolygonConfig(alpha_nm=400.0, rho_k_thresh=50.0)
 ### `KdeValleyConfig <: AbstractEdgeClassifyConfig`
 
 **Source:** `src/edge_classify/classify.jl` + `src/edge_classify/gates.jl`
-**Algorithm:** Gaussian-KDE density → background/cell valley threshold → footprint fill → outer-polygon geometry on the footprint subset → 8-ray enclosure reclass. Per-FOV adaptive (no per-cell density tuning).
+**Algorithm:** Gaussian-KDE density → background/cell valley threshold → footprint fill → the same mask pipeline on the footprint subset. Adapts to each field of view.
 **Library:** NearestNeighbors.jl, AdaptivePredicates.jl (built-in pure-Julia Delaunay), Statistics
 
-**Extra fields:** `sigma_nm`=150, `rmax_sigma`=3.0, `valley_nbins`=140, `valley_floorfrac`=0.05, `valley_smooth`=4, `footprint_bin_um`=0.2, `footprint_closing_px`=3, `enclosure_bin_um`=0.2, `enclosure_min_hits`=6. Note `alpha_nm`=600 (`OuterPolygonConfig`: 300).
+**Extra fields:** `sigma_nm`=150, `rmax_sigma`=3.0, `valley_nbins`=140, `valley_floorfrac`=0.05, `valley_smooth`=4, `footprint_bin_um`=0.2, `footprint_closing_px`=3. Note `alpha_nm`=600 (`OuterPolygonConfig`: 300).
 
 **Constructor:**
 ```julia

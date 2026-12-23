@@ -152,7 +152,7 @@ labels = [e.id for e in smld_out.emitters]
 | `n_clustered` | `Int` | localizations assigned to a cluster (`id > 0`) |
 | `n_noise` | `Int` | localizations tagged as noise (`id == 0`); equals `n_locs_in - n_clustered` |
 | `n_clusters` | `Int` | number of distinct clusters formed |
-| `cluster_sizes` | `Vector{Int}` | size of each cluster, indexed by cluster id (`cluster_sizes[k]` is the size of cluster `k`); `length == n_clusters` |
+| `cluster_sizes` | `Vector{Int}` | size of each cluster, in cluster-id order, dataset after dataset; `length == n_clusters` |
 | `algorithm` | `Symbol` | `:dbscan` |
 | `elapsed_s` | `Float64` | wall-clock time of the `cluster` call, in seconds |
 

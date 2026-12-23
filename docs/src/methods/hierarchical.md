@@ -71,8 +71,9 @@ $d(A, B)$ are merged. The four linkages differ only in $d(A, B)$:
 
 where $\mu_A, \mu_B$ are the cluster centroids. For single/complete/average the
 merge height is a genuine *distance* (microns, inherited from $D$). For Ward the
-height tracks the **increase in total within-cluster variance** caused by the
-merge — a cost with units of roughly micron² rather than a distance.
+height is also in microns: it is the square root of twice the **increase in the
+total within-cluster sum of squares** caused by the merge, so it grows with the
+sizes of the clusters joined and is not a spacing between points.
 
 ### The cut and its unit convention
 
@@ -87,13 +88,9 @@ Exactly one of `cut_threshold` or `n_clusters` controls the cut:
   h = \frac{\texttt{cut\_threshold}}{1000} \quad (\text{nm} \rightarrow \mu\text{m}).
   ```
 
-  For `:ward` the dendrogram height returned by `Clustering.hclust` is the **square
-  root of the within-cluster variance increase** (the Ward cost is computed on
-  squared distances, then the heights are square-rooted), so it carries a
-  distance-like (≈ µm) scale rather than a raw variance (µm²) one. `cut_threshold`
-  is **passed through unchanged** — there is still no simple "nm" interpretation, so
-  because the height is hard to set by intuition, `n_clusters` is the clean choice
-  for Ward.
+  For `:ward`, `cut_threshold` is a height in **µm**, compared with $d(A, B)$ above and
+  **passed through unchanged**. Because that height depends on the cluster sizes, it
+  is hard to set by intuition, and `n_clusters` is the clean choice for Ward.
 
 - **`n_clusters` (cut by count).** Cuts the dendrogram to produce exactly that
   many clusters (capped at the group size), counted *before* the `min_points`
@@ -106,7 +103,7 @@ backend fields):
 
 | field | default | unit | meaning |
 |---|---|---|---|
-| `cut_threshold` | `nothing` | nm (distance linkages) / Ward height ≈ µm (Ward) | dendrogram cut height; converted nm→µm for `:single`/`:complete`/`:average`, passed through unchanged for `:ward` |
+| `cut_threshold` | `nothing` | nm (distance linkages) / µm (Ward height) | dendrogram cut height; converted nm→µm for `:single`/`:complete`/`:average`, passed through unchanged for `:ward` |
 | `n_clusters` | `nothing` | — | cut the dendrogram to exactly this many clusters (before `min_points` filtering) |
 | `linkage` | `:ward` | — | linkage criterion: `:single`, `:complete`, `:average`, or `:ward` |
 | `min_points` | `5` | count | clusters with fewer than this many members after cutting are relabeled noise (`id = 0`) |
@@ -141,7 +138,7 @@ noise emitters are dropped from `smld_out`.
 
 The companion `info` is a `ClusterInfo` with `algorithm = :hierarchical` and the
 usual summary fields: `n_locs_in`, `n_clustered`, `n_noise`, `n_clusters`,
-`cluster_sizes` (size of each cluster, indexed by id), and `elapsed_s`.
+`cluster_sizes` (size of each cluster, in id order, dataset after dataset), and `elapsed_s`.
 
 ```julia
 (smld_out, info) = cluster(smld, HierarchicalConfig(n_clusters = 3, linkage = :ward))
@@ -157,10 +154,9 @@ println("$(info.n_clustered)/$(info.n_locs_in) clustered into $(info.n_clusters)
   DBSCAN.
 - **2D and 3D.** Both are supported; set `use_3d = true` to include the
   z-coordinate (requires 3D emitters with a `:z` property).
-- **Ward unit caveat.** Under `:ward` the cut height is `Clustering.jl`'s Ward height
-  — the square root of the within-cluster variance increase (≈ µm scale), not a raw
-  inter-point distance, and not nm-converted — so `cut_threshold` values are not
-  comparable across linkages. When using Ward, prefer `n_clusters`.
+- **Ward unit caveat.** Under `:ward` the cut height is in µm, not nm, and depends on
+  the sizes of the clusters joined, so `cut_threshold` values are not comparable
+  across linkages. When using Ward, prefer `n_clusters`.
 
 ## References
 

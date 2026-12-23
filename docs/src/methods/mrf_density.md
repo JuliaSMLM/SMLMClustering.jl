@@ -203,7 +203,7 @@ is never mutated — emitters are deep-copied and labels written onto the copy.
   component) or `1..K` for cluster membership (per group when
   `per_dataset=true`).
 - `info::ClusterInfo`: `n_locs_in`, `n_clustered`, `n_noise`, `n_clusters`,
-  `cluster_sizes` (indexed by cluster id), `algorithm == :mrf_density`, and
+  `cluster_sizes` (in cluster-id order, dataset after dataset), `algorithm == :mrf_density`, and
   `elapsed_s`.
 
 MRF-specific results are stamped onto `smld_out.metadata` (HDBSCAN-style):
@@ -286,6 +286,16 @@ peak at k = 15–20, so the `density_k=20` default is robust.
 - **GMM-failure fallback.** If the EM fit collapses (variance collapse,
   all-equal densities, component starvation) the group's valid emitters fall
   back to regime 1 (background) and contribute no clusters.
+- **Localizations much sparser than the background** can come out as foreground with the
+  soft models (the automatic fit and `regime_gaussians`). When the foreground component
+  is wider than the background's, its weighted density is also the higher one far below
+  the background's mean, and in a cell with a few localizations outside it these can all
+  get the highest regime and join a cluster. Remove them first (`classify_emitters`), or
+  use `regime_thresholds`, whose regimes are intervals of density.
+- **Calibrate on one dataset.** `calibrate_regime_gaussians` and
+  `calibrate_regime_thresholds` compute densities over the whole calibration SMLD.
+  Datasets that overlap in space add their densities, and the fitted model is then too
+  dense for a config that clusters each dataset separately, which is the default.
 - **Local MAP inference.** ICM is local MAP, not a global optimizer; pathological
   low-contrast data without a representative calibration ROI can still be
   fragile.

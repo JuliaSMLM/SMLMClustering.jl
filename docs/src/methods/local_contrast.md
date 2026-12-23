@@ -133,9 +133,10 @@ side of a density gradient.
 
 - **2D / 3D.** Both are supported via `use_3d`. The KDTree and neighbor distances are
   taken in the chosen dimensionality, but the density normalization is always the 2D
-  disk area $\pi r_k^2$ in $f_i$ — even when `use_3d=true`. The contrast difference
-  still behaves sensibly, but the absolute `log_density_per_emitter` scale is a 2D-area
-  form, not a true 3D (volume) density.
+  disk area $\pi r_k^2$ in $f_i$ — even when `use_3d=true`. In 3D the
+  absolute `log_density_per_emitter` is therefore not a volume density, and differences
+  of it, the contrast included, are two thirds of the true log density ratio: a region 8
+  times denser gives 1.39, not 2.08.
 - **Too-small groups.** A group with $n \le k_d$ emitters cannot be evaluated; those
   emitters receive `NaN` for both contrast and log-density (avoids a degenerate kNN
   query against a too-small set).

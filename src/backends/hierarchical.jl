@@ -19,12 +19,13 @@ Exactly one of `cut_threshold` or `n_clusters` must be supplied.
 - `cut_threshold::Union{Float64,Nothing} = nothing`: dendrogram cut height.
   **Units depend on linkage:** for distance-based linkages (`:single`, `:complete`,
   `:average`) the value is in **nanometers** and is converted to μm internally
-  (`h = cut_threshold / 1000.0`). For `:ward` the dendrogram height is a
-  variance-increase cost (roughly μm²) and is passed through without conversion —
-  there is no meaningful "nm" interpretation under Ward.
+  (`h = cut_threshold / 1000.0`). For `:ward` the value is a height in **μm**, passed
+  through without conversion: joining clusters of `n` and `m` points whose centroids
+  are a distance `d` apart has height `d·√(2nm/(n+m))`, which is `d` for two single
+  points and grows with cluster size.
 - `n_clusters::Union{Int,Nothing} = nothing`: cut the dendrogram to produce
   exactly this many clusters (before `min_points` filtering). Natural for Ward,
-  where `cut_threshold` has no intuitive unit. Mutually exclusive with
+  where the height depends on cluster size. Mutually exclusive with
   `cut_threshold`.
 - `linkage::Symbol = :ward`: linkage criterion — `:single`, `:complete`, `:average`,
   or `:ward`. Ward minimizes within-cluster variance.
@@ -90,7 +91,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::HierarchicalConfig)
             "(got $(cfg.linkage))"))
 
     # Distance-based linkages: cut_threshold is in nm, convert to μm.
-    # Ward: cut_threshold is a variance-cost unit (~μm²), pass through.
+    # Ward: cut_threshold is a dendrogram height in μm, pass through.
     cut_h = if ct_set
         cfg.linkage === :ward ? cfg.cut_threshold : cfg.cut_threshold / 1000.0
     else
