@@ -62,20 +62,17 @@ d_\text{mreach}(a,b) \;=\; \max\!\bigl(d_\text{core}(a),\; d_\text{core}(b),\;
 \lVert a - b \rVert_2\bigr).
 ```
 
-**3. Minimum spanning tree.** A full $d_\text{mreach}$ graph is $O(n^2)$, so the code
-starts from a **sparse $k'$-NN graph**, $k' =$ `knn_graph_k` (at least `min_points`,
-at most $n-1$), which links two points when either is among the other's $k'$ nearest.
-**Kruskal's algorithm** accepts the graph's edges in ascending weight as long as no
-pair missing from the graph could be lighter: a missing pair weighs at least the
-$k'$-th neighbor distance of both its points. The components that remain are joined by
-**Borůvka steps**, each of which searches the KD-tree for every component's cheapest
-edge to a point outside it. The result is a minimum spanning tree of the complete
-graph for every `knn_graph_k`. Edges of equal $d_\text{mreach}$ are taken in order of
-their plain distance, then of the coordinates of their points, so the clusters do not
-depend on the order of the emitters.
+**3. Minimum spanning tree.** A full $d_\text{mreach}$ graph is $O(n^2)$, so it is
+never built. The tree grows in **Borůvka rounds**: each round adds, for every component,
+its lightest edge to a point outside it. That edge is looked for first among the `knn_graph_k`
+nearest neighbors stored for each point, then by KD-tree searches outside the component
+wherever a lighter edge could still exist. The result is a minimum spanning tree of the
+complete graph for every `knn_graph_k`.
 
-**4. Single-linkage hierarchy.** MST edges are merged in ascending weight; each merge
-is a dendrogram node at density level
+**4. Single-linkage hierarchy.** MST edges are merged in ascending weight, and all edges
+of equal weight at once, so a dendrogram node has two or more branches and the hierarchy
+depends only on the points. Equal weights are common: one point's core distance often sets
+the weight of several edges. Each node sits at density level
 
 ```math
 \lambda \;=\; \frac{1}{d_\text{mreach}}
@@ -83,22 +80,23 @@ is a dendrogram node at density level
 
 (coincident points, $d_\text{mreach}=0$, give $\lambda = \infty$).
 
-**5. Condense by `min_cluster_size`.** Walking the dendrogram from the root, at each
-split with child sizes $n_L, n_R$:
+**5. Condense by `min_cluster_size`.** Walking the dendrogram from the root, count at
+each node the branches with at least `min_cluster_size` points:
 
-- if $n_L \ge$ `min_cluster_size` **and** $n_R \ge$ `min_cluster_size`, the parent
-  *dies* and two child clusters are *born* at this $\lambda$;
-- if only one side is large enough, the small side **falls out** (its points become
-  noise of the parent at this $\lambda$) and the large side continues as the same
-  cluster;
-- if neither side is large enough, the cluster dies and both branches' points are its
-  stable members up to this $\lambda$.
+- with two or more, the cluster *dies* and one child cluster per such branch is *born* at
+  this $\lambda$;
+- with one, the cluster goes on in that branch and the points of the others **fall out**
+  of it at this $\lambda$;
+- with none, the cluster dies.
 
-**6. Stability (persistence).** Each cluster $C$ accumulates, over every fall-out event
-$e$, the density "depth" times the number of points $n_e$ that fell:
+Points that are still in a cluster when it dies are its stable members.
+
+**6. Stability (persistence).** Each cluster $C$ accumulates, over every event $e$
+at which points leave it (its death included), the density "depth" times the number of points
+$n_e$ that leave:
 
 ```math
-S(C) \;=\; \sum_{e \,\in\, \text{fall events of } C}
+S(C) \;=\; \sum_{e \,\in\, \text{events of } C}
 \bigl(\lambda_e - \lambda_\text{birth}(C)\bigr)\, n_e .
 ```
 
@@ -189,11 +187,13 @@ smld3, info3 = cluster(smld, cfg3)
   things — raise `min_points` to smooth density, raise `min_cluster_size` to merge away
   small sub-clusters.
 - **`knn_graph_k` is a speed setting.** It changes how much of the spanning tree comes
-  from the neighbor graph and how much from tree searches, not the labels.
+  from the stored neighbors and how much from tree searches, not the labels.
+- **Cluster numbers** follow the smallest member coordinates (x first), so the labels are the
+  same for every emitter order.
 - **Before 0.4.5.** Earlier versions dropped a neighbor-graph edge when only the
   higher-index point listed the other, joined separate components by a nearby edge that
-  was not always the cheapest, and applied the halo trim to sub-clusters that were not
-  selected. Labels then changed with the emitter order, clusters split that the
+  was not always the cheapest, split groups at equal distances two branches at a time, and
+  applied the halo trim to sub-clusters that were not selected. Labels then changed with the emitter order, clusters split that the
   complete graph keeps whole, and points in the middle of a cluster with substructure
   were returned as noise.
 - **Empty / tiny groups.** A group with `n = 0` yields no clusters; a group with

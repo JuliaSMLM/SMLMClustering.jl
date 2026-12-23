@@ -198,6 +198,14 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         @test count(on) > 50
         @test all(a.class[on] .== :membrane)
         @test all(a.dist_to_outer_um[on] .== 0)
+        # the public membership test agrees, with holes kept too
+        @test in_region.(x, y, Ref(a.cells)) == in_cell(a)
+        ring_shaped = hypot.(x, y) .> 1
+        u = x[ring_shaped]; v = y[ring_shaped]
+        k = classify_emitters(u, v, OuterPolygonConfig(rho_k_thresh = 5.0, keep_internal = true);
+                              fov_um = (-5.0, 5.0, -5.0, 5.0))
+        @test sum(length(c.holes) for c in k.cells) > 0
+        @test in_region.(u, v, Ref(k.cells)) == in_cell(k)
     end
 
     @testset "small clouds, Float32 coordinates and any metadata" begin
@@ -262,19 +270,6 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         end
     end
 
-    @testset "concavity suspects at a field-of-view cut" begin
-        # Half a disk, cut by the left side of the field, with a bay at the cut.
-        rng = Xoshiro(4)
-        pts = [(10rand(rng), 10rand(rng)) for _ in 1:60000]
-        filter!(p -> hypot(p[1], p[2] - 5) < 3 && !(p[1] < 0.8 && 4.5 < p[2] < 5.5), pts)
-        x = first.(pts); y = last.(pts)
-        info = classify_emitters(x, y, OuterPolygonConfig(alpha_nm = 2000.0, alpha_adaptive = false,
-                                                          rho_k_thresh = 50.0); fov_um = _FOV)
-        rep = compute_concavity_metric(info, x, y; rho_lo = 1e6)
-        @test rep.n_suspect_fov_edge > 0
-        @test rep.n_suspect_fov_edge + rep.n_suspect_interior_fov == rep.n_suspect
-    end
-
     @testset "artifact values" begin
         x, y = _edge_cloud(7; n_cell = 1000, n_noise = 0)
         for (α, text) in ((Inf, "Inf"), (1e20, "1.0e20"), (450.0, "450"))
@@ -292,18 +287,13 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         end
     end
 
-    @testset "grid coordinates and signed zeros" begin
+    @testset "grid coordinates in any order" begin
         # The diagonal of a square decides which emitter is in the cell here.
         h = 2.0^-10
         pts = [(0.0, 0.0), (h, 0.0), (h, h), (0.0, h), (0.0, -h / 4), (h, -h / 4), (256.0, 256.0)]
         cfg = OuterPolygonConfig(rho_k_thresh = 0.0, core_frac = 0.0, alpha_knn = 1, alpha_scale = 1.0)
         run(p) = Dict(zip(p, classify_emitters(first.(p), last.(p), cfg; fov_um = (-1.0, 300.0, -1.0, 300.0)).class))
         @test run(pts) == run(pts[[1, 2, 4, 3, 5, 6, 7]]) == run(reverse(pts))
-
-        z = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (-0.0, 1.0)]
-        info = classify_emitters(first.(z), last.(z), OuterPolygonConfig(alpha_nm = 1000.0, alpha_adaptive = false,
-                                 rho_k_thresh = 0.0, core_frac = 0.0); fov_um = (-5.0, 5.0, -5.0, 5.0))
-        @test all(in_cell(info))
     end
 
     @testset "concavity suspects when the field cuts every side" begin

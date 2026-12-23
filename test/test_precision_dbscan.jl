@@ -184,7 +184,7 @@ _prec_blob(rng, cx, cy, σ, n; dataset = 1) =
         @test_throws ErrorException cluster(smld, PrecisionDBSCANConfig(nsigma = 5.0, use_3d = true))
     end
 
-    @testset "one badly fitted localization" begin
+    @testset "each localization searches the radius of its own precision" begin
         # Labels against a brute-force graph at mixed precisions, and the memory of a
         # call in which one localization has a precision 100 times the others'.
         for seed in 1:5
@@ -215,9 +215,7 @@ _prec_blob(rng, cx, cy, σ, n; dataset = 1) =
         @test (@allocated cluster(smld, cfg)) < 3 * usual
         smld.emitters[1].σ_x = NaN
         @test_throws "is NaN" cluster(smld, cfg)
-    end
-
-    @testset "precisions that are zero or negative" begin
+        # precisions that are zero or negative
         em = [Emitter3DFit{Float64}(1.0 + dx, 1.0, 0.0, 1000.0, 10.0, s, s, sz, 50.0, 2.0; frame = 1, dataset = 1)
               for (dx, s, sz) in ((0.0, 0.02, 0.02), (0.005, 0.01, -0.01), (0.007, 0.0, 0.0))]
         smld = BasicSMLD(em, IdealCamera(1:64, 1:64, 0.1), 1, 1, Dict{String,Any}())

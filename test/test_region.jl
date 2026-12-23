@@ -79,6 +79,9 @@ using SMLMClustering
             @test region_area(m) ≈ 100 - area
             @test !in_region(turn([(7.5, 3.5)], k)[1]..., m)
         end
+        # a ring one floating-point step high still has a point inside
+        thin = build_mask([[(0.0, prevfloat(1.0)), (1.0, prevfloat(1.0)), (0.0, 1.0)]])
+        @test length(thin) == 1 && region_area(thin) > 0
     end
 
     @testset "an island inside a filled void is not a second cell" begin
@@ -90,12 +93,6 @@ using SMLMClustering
         # the inner void (16 of 36) is kept, the outer one (64 of 100) too; at 0.5 the inner is filled
         part = build_mask(rings; keep_internal = true, min_cell_frac = 0, min_hole_frac = 0.5)
         @test length(part) == 2 && region_area(part) == 100 - 64 + 36
-    end
-
-    @testset "a ring one floating-point step high" begin
-        lo = prevfloat(1.0)
-        m = build_mask([[(0.0, lo), (1.0, lo), (0.0, 1.0)]])
-        @test length(m) == 1 && region_area(m) > 0
     end
 
 end

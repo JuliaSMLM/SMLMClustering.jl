@@ -110,52 +110,77 @@ end
         return shuffle!(rng, pts)
     end
     _labels(smld) = [e.id for e in smld.emitters]
-    _first_seen(l) = (d = Dict{Int,Int}(); [v == 0 ? 0 : get!(d, v, length(d) + 1) for v in l])
 
-    @testset "spanning tree equals Prim's on the complete graph" begin
-        # Prim's algorithm on the dense mutual-reachability matrix, no kNN graph.
-        function prim_weights(X, m)
-            n = size(X, 2)
-            D = [hypot(X[1, i] - X[1, j], X[2, i] - X[2, j]) for i in 1:n, j in 1:n]
-            core = [sort(D[:, i])[m + 1] for i in 1:n]
-            W = [max(D[i, j], core[i], core[j]) for i in 1:n, j in 1:n]
-            key = W[:, 1]; done = falses(n); done[1] = true; out = Float64[]
-            for _ in 2:n
+    # HDBSCAN* (Campello 2013) by its definition, on the full mutual-reachability matrix:
+    # a group splits into the parts that hold together below its heaviest necessary link,
+    # all links of that weight cut at once. Returns the clusters as lists of points.
+    function _brute_force_hdbscan(X, m, mcs; method = :eom, trim = 0.10)
+        n = size(X, 2)
+        D = [sqrt(sum(abs2, X[:, i] - X[:, j])) for i in 1:n, j in 1:n]
+        core = [sort(D[:, i])[m + 1] for i in 1:n]
+        W = [i == j ? 0.0 : max(D[i, j], core[i], core[j]) for i in 1:n, j in 1:n]
+        function heaviest_link(S)                        # Prim's algorithm inside S
+            key = W[S, S[1]]; done = falses(length(S)); done[1] = true; h = 0.0
+            for _ in 2:length(S)
                 j = argmin(ifelse.(done, Inf, key))
-                push!(out, key[j]); done[j] = true
-                key .= min.(key, @view W[:, j])
+                h = max(h, key[j]); done[j] = true
+                key .= min.(key, W[S, S[j]])
             end
-            return sort!(out)
+            return h
         end
-        for seed in 1:3, (m, k) in ((5, 30), (5, 2), (40, 30), (20, 999))
-            pts = _mixed_scene(Xoshiro(seed); per = 20, n_background = 100)
+        function parts(S, w)
+            left = Set(S); out = Vector{Int}[]
+            while !isempty(left)
+                part = [pop!(left)]
+                for i in part, j in collect(left)        # part grows while it is read
+                    W[i, j] < w && (push!(part, j); delete!(left, j))
+                end
+                push!(out, part)
+            end
+            return out
+        end
+        function clusters(S, birth, root)                # (stability, clusters) of the best choice
+            all_points = S; stability = 0.0; left = Tuple{Vector{Int},Float64}[]
+            while true
+                w = heaviest_link(S); λ = 1 / w
+                ps = parts(S, w)
+                big = filter(p -> length(p) >= mcs, ps)
+                stays = length(big) == 1 ? big[1] : Int[]
+                isfinite(λ) && (stability += (λ - birth) * (length(S) - length(stays)))
+                if length(big) == 1
+                    push!(left, (setdiff(S, stays), λ)); S = stays
+                    continue
+                end
+                kids = [clusters(p, λ, false) for p in big]
+                kids_stability = sum(sort([k[1] for k in kids]); init = 0.0)
+                if root || !(isempty(kids) || (method === :eom && stability >= kids_stability))
+                    return kids_stability, reduce(vcat, [k[2] for k in kids]; init = Vector{Int}[])
+                end
+                halo = [p for (ps, l) in left if isfinite(λ) && l - birth < trim * (λ - birth) for p in ps]
+                return stability, [setdiff(all_points, halo)]
+            end
+        end
+        return clusters(collect(1:n), 0.0, true)[2]
+    end
+
+    @testset "clusters equal brute force, in any emitter order and for any knn_graph_k" begin
+        # Random coordinates, a grid with many exact ties (its step is a power of two, so
+        # equal spacings are equal numbers), and 19 coincident emitters.
+        for seed in 1:4, step in (0.0, 1 / 16), method in (:eom, :leaf)
+            rng = Xoshiro(seed)
+            pts = _mixed_scene(rng; per = 20, n_background = 100)
+            step > 0 && (pts = unique((step * round(x / step), step * round(y / step), 1) for (x, y, _) in pts))
+            append!(pts, fill(pts[1], 19))
             X = [p[r] for r in 1:2, p in pts]
-            mst = SMLMClustering._mreach_mst(X, m, k)
-            @test length(mst) == size(X, 2) - 1
-            @test [e[1] for e in mst] ≈ prim_weights(X, m) rtol = 1e-12
-        end
-        # coincident points: zero-weight edges, and the tree still spans
-        X = hcat(repeat([1.0, 1.0], 1, 8), repeat([4.0, 2.0], 1, 8), rand(Xoshiro(1), 2, 30))
-        @test [e[1] for e in SMLMClustering._mreach_mst(X, 3, 4)] ≈ prim_weights(X, 3) rtol = 1e-12
-    end
-
-    @testset "labels do not depend on emitter order or knn_graph_k" begin
-        for seed in 1:3
-            rng = Xoshiro(10 + seed)
-            pts = _mixed_scene(rng)
-            n = length(pts)
-            smld = _make_2d_smld_hdbscan(pts)
-            ref = _labels(cluster(smld, HDBSCANConfig())[1])
-            for k in (4, 300)
-                @test _labels(cluster(smld, HDBSCANConfig(knn_graph_k = k))[1]) == ref
-            end
-            perm = randperm(rng, n)
-            shuffled = zeros(Int, n)
-            shuffled[perm] = _labels(cluster(_make_2d_smld_hdbscan(pts[perm]), HDBSCANConfig())[1])
-            @test _first_seen(shuffled) == _first_seen(ref)
+            cfg(k) = HDBSCANConfig(cluster_selection_method = method, knn_graph_k = k)
+            labels = _labels(cluster(_make_2d_smld_hdbscan(pts), cfg(30))[1])
+            found = [findall(==(c), labels) for c in 1:maximum(labels)]
+            @test Set(found) == Set(sort.(_brute_force_hdbscan(X, 5, 5; method)))
+            @test _labels(cluster(_make_2d_smld_hdbscan(pts), cfg(1))[1]) == labels
+            q = randperm(rng, length(pts))               # the cluster ids are kept too
+            @test _labels(cluster(_make_2d_smld_hdbscan(pts[q]), cfg(30))[1]) == labels[q]
         end
     end
-
     @testset "halo trimming keeps the middle of a cluster with substructure" begin
         # Two dense clumps inside a broad cluster: the broad cluster is selected, and
         # points that left a clump inside it were in it for its whole life.
@@ -170,53 +195,6 @@ end
             middle = [hypot(p[1] - 4, p[2] - 4) < 0.5 || hypot(p[1] - 12, p[2] - 4) < 0.5 for p in pts]
             @test count(_labels(out)[middle] .== 0) == 0
             @test info.n_noise > 0                       # the outer halo is still trimmed
-        end
-    end
-
-    @testset "spanning tree and clusters on exact ties" begin
-        prim_total(X, m) = begin
-            n = size(X, 2)
-            D = [sqrt(sum(abs2, X[:, i] - X[:, j])) for i in 1:n, j in 1:n]
-            core = [sort(D[:, i])[m + 1] for i in 1:n]
-            key = fill(Inf, n); key[1] = 0.0; done = falses(n); total = 0.0
-            for _ in 1:n
-                j = argmin(ifelse.(done, Inf, key)); done[j] = true; total += key[j]
-                key .= min.(key, max.(D[:, j], core, core[j]))
-            end
-            total
-        end
-        # A search that asks for more neighbors than lie outside the component.
-        pts = [(99i, 100j, 100k) for i in -4:6 for j in -4:4 for k in -4:4 if max(abs(j), abs(k)) == 4]
-        append!(pts, [(x, y, z) for x in (-12, 210) for (y, z) in ((205, 0), (-205, 0), (0, 205))])
-        append!(pts, [(0, 0, -213), (0, 0, 0), (210, 0, 0)])
-        X = Float64[p[d] for d in 1:3, p in pts]
-        @test sum(e[1] for e in SMLMClustering._mreach_mst(X, 3, 3)) ≈ prim_total(X, 3) rtol = 1e-12
-
-        # Coordinates on a grid: labels equal, ids included, for every order and width.
-        run(pts; kw...) = _labels(cluster(_make_2d_smld_hdbscan(pts), HDBSCANConfig(; kw...))[1])
-        line = [(0.0, 1.0, 1), (1.0, 1.0, 1), (2.0, 1.0, 1), (3.0, 1.0, 1)]
-        kw = (min_points = 1, min_cluster_size = 2, knn_graph_k = 3)
-        @test run(line; kw...)[[1, 4, 2, 3]] == run(line[[1, 4, 2, 3]]; kw...)
-        for seed in 1:6, method in (:eom, :leaf)
-            rng = Xoshiro(seed)
-            grid = unique((round(p[1] / 0.01) * 0.01, round(p[2] / 0.01) * 0.01, 1)
-                          for p in _mixed_scene(rng; per = 40, n_background = 200))
-            ref = run(grid; cluster_selection_method = method)
-            for k in (2, 200)
-                @test run(grid; cluster_selection_method = method, knn_graph_k = k) == ref
-            end
-            q = randperm(rng, length(grid))
-            @test run(grid[q]; cluster_selection_method = method) == ref[q]
-        end
-    end
-
-    @testset "halo trimming around coincident emitters" begin
-        for seed in 1:5
-            rng = Xoshiro(seed)
-            pts = vcat(_blob_hdbscan(rng, 2.0, 2.0, 0.05, 60), _blob_hdbscan(rng, 4.0, 2.0, 0.05, 60))
-            append!(pts, fill(pts[1], 19))
-            out, _ = cluster(_make_2d_smld_hdbscan(pts), HDBSCANConfig(min_cluster_size = 20))
-            @test count(>(0), _labels(out)[1:60]) > 50
         end
     end
 

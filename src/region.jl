@@ -196,20 +196,26 @@ end
     in_region(x, y, mask::MultiCellMask) -> Bool
 
 True when `(x, y)` lies in any cell of `mask`: inside a cell's outer ring and not
-inside one of that cell's holes.
+inside one of that cell's holes. A point on a ring belongs to the cell: the rings run
+through emitters, which are part of the cell they outline.
 """
 function in_region(x::Real, y::Real, mask::AbstractVector{CellPolygon})
-    xf = Float64(x); yf = Float64(y)
-    @inbounds for cell in mask
-        _point_in_polygon(xf, yf, cell.outer) || continue
-        inhole = false
-        for h in cell.holes
-            if _point_in_polygon(xf, yf, h)
-                inhole = true
-                break
-            end
+    p = (Float64(x), Float64(y))
+    return any(mask) do cell
+        _on_ring(p, cell.outer) || any(h -> _on_ring(p, h), cell.holes) ||
+            (_point_in_polygon(p..., cell.outer) && !any(h -> _point_in_polygon(p..., h), cell.holes))
+    end
+end
+
+# Whether p lies exactly on an edge of the ring (ray casting answers either way there).
+function _on_ring(p::NTuple{2,Float64}, ring::Vector{NTuple{2,Float64}})
+    a = ring[end]
+    for b in ring
+        if min(a[1], b[1]) <= p[1] <= max(a[1], b[1]) && min(a[2], b[2]) <= p[2] <= max(a[2], b[2]) &&
+           iszero(AdaptivePredicates.orient2(a, b, p))
+            return true
         end
-        inhole || return true
+        a = b
     end
     return false
 end

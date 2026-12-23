@@ -241,7 +241,7 @@ and you want the simpler, faster fixed-threshold gate.
 | `class` | `Vector{Symbol}` | authoritative per-emitter answer: `:outside` / `:membrane` / `:interior` |
 | `cells` | `MultiCellMask` | the published mask — one `CellPolygon` per cell, largest-first |
 | `outer_polygon` | polygon | `cells[1].outer` (dominant cell), retained for convenience / Hopkins |
-| `inside_outer` | `BitVector` | geometric mask membership (`in_region(cells)`, or a vertex of the mask); equals `class .!= :outside` |
+| `inside_outer` | `BitVector` | geometric mask membership (`in_region(cells)`); equals `class .!= :outside` |
 | `dist_to_outer_um` | `Vector{Float64}` | distance to the nearest **real** (non-FOV-cut) boundary segment |
 | `loops` | polygons | the raw alpha-shape boundary loops (serialized diagnostic) |
 | `loop_diagnostics` | `Vector{LoopDiagnostic}` | per-loop diagnostics |

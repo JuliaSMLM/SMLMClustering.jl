@@ -63,8 +63,7 @@ the drawn boundary and the Hopkins `region = :metadata` observation window.
 `outer_polygon` is `cells[1].outer` (the dominant cell's outer ring), retained for
 back-compat.
 
-`inside_outer` is geometric membership in the mask (`in_region(cells)`; the emitters
-that are the mask's vertices count as inside), and
+`inside_outer` is geometric membership in the mask (`in_region(cells)`), and
 `dist_to_outer_um` is the distance to the nearest **real** boundary segment
 (`NaN` when not inside). Boundary segments lying on a truncated FOV edge are
 excluded from that distance (both ends within `fov_trunc_tol_nm` of the edge):

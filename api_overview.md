@@ -92,7 +92,7 @@ DBSCANConfig(eps_nm=100.0, min_points=3, use_3d=true)
 |-------|------|---------|---------|
 | `min_points` | `Int` | `5` | core-distance neighbor count *k* (density-smoothing scale) |
 | `min_cluster_size` | `Int` or `Nothing` | `nothing` | minimum cluster size in the condensed tree; falls back to `min_points` when `nothing` |
-| `knn_graph_k` | `Int` | `30` | neighbors per point in the sparse kNN graph the MST is started from; affects speed only, not the clusters |
+| `knn_graph_k` | `Int` | `30` | nearest neighbors stored per point for building the MST; affects speed only, not the clusters |
 | `cluster_selection_method` | `Symbol` | `:eom` | flat extraction: `:eom` (excess of mass) or `:leaf` |
 | `allow_single_cluster` | `Bool` | `false` | allow the root to be selected as a single cluster |
 | `halo_trim_frac` | `Float64` | `0.10` | trim weakly-attached halo points (fell near a cluster's birth) to noise so members track the cluster's physical extent; `0` disables (raw HDBSCAN* subtree labels) |
