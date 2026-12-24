@@ -130,7 +130,7 @@ given `id` only identifies a unique cluster together with its `dataset`.
   for SMLM datasets with thousands of localizations the effect is second-order.
 - **Clusters on the edge of the field.** With few localizations between them, clusters
   along a straight border can still get one label, because cells cut by the border are
-  small and count as dense: of 100 pairs of neighbors 1.2 µm apart on the border, 10, 8, 4
+  small and count as dense: of 100 simulated pairs of neighbors 1.2 µm apart on the border, 10, 8, 4
   and 0 were joined with a background of 0.5, 1, 3 and 10 µm⁻² (up to 0.4.4 nearly all were).
 - **Points without clusters still give small ones.** Cell areas of evenly spread random
   points vary, and some small cells touch by chance. With the defaults, about 5% of such
@@ -138,10 +138,11 @@ given `id` only identifies a unique cluster together with its `dataset`.
   fields of 2000 to 30,000 points). A `density_factor` of 3 left a tenth of them, a `min_points`
   of 20 none. Run a random field of the same size and density to see what the settings give.
 - **Localizations around a cell.** The threshold comes from the mean cell area, and a few
-  localizations outside a cell have very large ones. In a uniform cell of 4241
+  localizations outside a cell have very large ones. In a simulated uniform cell of 4241
   localizations without clusters, 100 stray ones around it made 81% of the cell one
-  cluster; without them the largest cluster had 0.3%. Keep the localizations of the cell
-  first, for example those with [`in_cell`](@ref) from [`classify_emitters`](@ref).
+  cluster. Keep the localizations of the cell first: those with [`in_cell`](@ref) from
+  `classify_emitters(smld, KdeValleyConfig())` had no cluster above 0.4% of the cell in four
+  such simulations.
 - **Scaling.** Cluster membership is governed by the *relative* density threshold
   `mean_area / density_factor`, not an absolute length, so the result is essentially
   invariant to a uniform global scaling of the coordinates within a group (up to

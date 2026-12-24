@@ -273,12 +273,13 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   spread random points end up in clusters of 5 to about 30 (simulated fields of 2000 to 30,000
   points), because the mixture always has `n_regimes` components.
 - **Localizations around a cell.** A few localizations outside a cell can take the
-  lowest regime for themselves and leave the whole cell as foreground: in a uniform cell of
+  lowest regime for themselves and leave the whole cell as foreground: in a simulated uniform cell of
   4241 localizations without clusters, 5 stray ones around it made 97% of the cell one
-  cluster. Keep the localizations of the cell first, for example those with
-  [`in_cell`](@ref) from [`classify_emitters`](@ref); the largest cluster then had 0.4%.
+  cluster. Keep the localizations of the cell first: those with [`in_cell`](@ref) from
+  `classify_emitters(smld, KdeValleyConfig())` had no cluster above 1.1% of the cell in four
+  such simulations.
 - **Clusters on the edge of the field.** With few localizations between them, clusters
-  along a straight border can still get one label: of 100 pairs of neighbors 1.2 µm apart
+  along a straight border can still get one label: of 100 simulated pairs of neighbors 1.2 µm apart
   on the border, 12 were joined with a background of 3 µm⁻² and none with 0.5, 1 or 10 µm⁻²
   (up to 0.4.4 nearly all were).
 - **2D only.** `use_3d=true` raises `ArgumentError` (DelaunayTriangulation.jl
