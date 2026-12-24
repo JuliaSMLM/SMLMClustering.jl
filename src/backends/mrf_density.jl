@@ -14,7 +14,7 @@
 #           → sorted ascending by mean (regime 1 = lowest density).
 #      Per-emitter unary cost matrix `U[i, k] = -log(w_k * N(log_rho[i] | μ_k, σ_k²))`.
 #   3. Multi-class Potts MRF refinement via Iterated Conditional Modes (ICM)
-#      over the Delaunay neighbor graph (default) or a k-NN graph.
+#      over the graph of neighboring Voronoi cells (default) or a k-NN graph.
 #      Auto-tuned smoothness λ when not user-overridden.
 #   4. Connected components on the foreground (regime ≥ 2) over the same
 #      neighbor graph, with `min_points` size filter.
@@ -103,7 +103,8 @@ patch-interior detection at the cost of some boundary blur. Default
   weight. When `nothing`, auto-set per group to `max(1e-6, MAD(U_max - U_min))`
   where MAD is the median absolute deviation of the per-emitter unary range.
 - `graph_kind::Symbol = :delaunay`: neighbor graph for both the MRF and the
-  CC step. `:delaunay` reuses the tessellation from step 1 (free, requires
+  CC step. `:delaunay` links the points whose Voronoi cells, clipped to the
+  convex hull, share a side; it reuses the tessellation from step 1 (free, requires
   `density_estimator=:voronoi`); `:knn` builds a symmetrized k-NN graph
   (uses `graph_k`). When `density_estimator=:knn` AND `graph_kind=:delaunay`,
   a Delaunay triangulation is still computed to produce the neighbor graph.
@@ -873,24 +874,6 @@ function _build_adj(n::Int, edges)
 end
 
 # ----------------------------------------------------------------------------
-# Delaunay edges for the given triangulation, deduplicated to (i<j).
-# ----------------------------------------------------------------------------
-function _delaunay_edges(tri)
-    edges = Tuple{Int, Int}[]
-    for e in DelaunayTriangulation.each_solid_edge(tri)
-        i = min(e[1], e[2])
-        j = max(e[1], e[2])
-        i == j && continue
-        push!(edges, (i, j))
-    end
-    # Dedup (each_solid_edge may yield each edge once or twice depending on
-    # version; canonicalize defensively).
-    sort!(edges)
-    unique!(edges)
-    return edges
-end
-
-# ----------------------------------------------------------------------------
 # Symmetrized k-NN edge list from a 2×n coordinate matrix. Excludes self.
 # ----------------------------------------------------------------------------
 function _knn_edges(X::Matrix{Float64}, k::Int)
@@ -1073,12 +1056,12 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
         # when graph_kind=:delaunay), regardless of which density estimator
         # is selected. Raises ArgumentError on duplicate (x,y).
         local areas::Vector{Float64}
-        local tri
+        local cell_edges::Vector{Tuple{Int,Int}}
         if cfg.graph_kind === :delaunay || cfg.density_estimator === :voronoi
-            areas, tri = _voronoi_areas(sub)
+            areas, cell_edges = _voronoi_areas(sub)
         else
             areas = fill(NaN, n)  # unused
-            tri = nothing
+            cell_edges = Tuple{Int,Int}[]  # unused
         end
 
         # Per-emitter density (μm⁻²) — Voronoi or kNN.
@@ -1151,7 +1134,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
         # only operates on valid_idxs in practice but the adjacency list
         # carries everyone for index simplicity).
         edges = if cfg.graph_kind === :delaunay
-            _delaunay_edges(tri)
+            cell_edges
         else
             X_local = _coords_matrix(sub, false)
             _knn_edges(X_local, cfg.graph_k)

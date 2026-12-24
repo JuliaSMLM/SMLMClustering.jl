@@ -407,8 +407,9 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::PrecisionDBSCANConfig)
         sub = view(smld.emitters, idxs)
         coords = _coords_matrix(sub, cfg.use_3d)
         σ_eff = _sigma_eff(sub, cfg.use_3d)
-        any(isnan, σ_eff) &&
-            throw(ArgumentError("PrecisionDBSCANConfig: a localization precision is NaN; " *
+        # An infinite precision would make its localization a neighbor of all others.
+        all(isfinite, σ_eff) ||
+            throw(ArgumentError("PrecisionDBSCANConfig: a localization precision is NaN or Inf; " *
                                 "remove those localizations first."))
         max_radius = cfg.nsigma * 2 * maximum(σ_eff)
         max_radius > 0 ||

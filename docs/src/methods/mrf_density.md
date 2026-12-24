@@ -86,8 +86,9 @@ E(L) = \sum_i U_{i,L_i} \;+\; \lambda \sum_{(i,j)\in\mathcal{G}} \mathbb{1}[L_i 
 ```
 
 i.e. the pairwise term charges `λ` for every graph edge whose endpoints carry
-different labels. The neighbor graph `\mathcal{G}` is the Delaunay
-triangulation (default, reusing the step-1 tessellation) or a symmetrized kNN
+different labels. The neighbor graph `\mathcal{G}` links the points whose Voronoi
+cells, clipped to the convex hull, share a side (default, reusing the step-1
+tessellation), or is a symmetrized kNN
 graph (`graph_kind=:knn`, using `graph_k`). Minimization is by Iterated
 Conditional Modes (ICM): labels initialize to the per-emitter unary argmin,
 then each emitter is repeatedly reassigned to the label minimizing
@@ -125,7 +126,7 @@ scale it lives at.
 | `density_estimator` | `:voronoi` | — | `:voronoi` = `1/cell-area`; `:knn` = `k/(πr_k²)` |
 | `density_k` | `20` | — | `k` for the kNN density estimator (`:knn` only); larger `k` → lower variance, more boundary blur; recommended 10–50 |
 | `smoothness_lambda` | `nothing` | unary-cost units | Potts smoothness weight `λ`; `nothing` → auto-set per group to `max(1e-6, MAD(U_max - U_min))`; must be `> 0` if set |
-| `graph_kind` | `:delaunay` | — | neighbor graph for MRF and CC; `:delaunay` reuses the Voronoi tessellation when `density_estimator = :voronoi` (otherwise it builds one for the graph), `:knn` builds a symmetrized kNN graph |
+| `graph_kind` | `:delaunay` | — | neighbor graph for MRF and CC; `:delaunay` links points whose clipped Voronoi cells share a side and reuses the Voronoi tessellation when `density_estimator = :voronoi` (otherwise it builds one for the graph), `:knn` builds a symmetrized kNN graph |
 | `graph_k` | `8` | — | `k` for the kNN neighbor graph (`graph_kind=:knn` only) |
 | `inference` | `:icm` | — | MRF inference algorithm; only `:icm` supported |
 | `icm_iters` | `50` | passes | max ICM sweeps; stops early when no label changes |
@@ -139,7 +140,7 @@ raises `ArgumentError`.
 
 ```julia
 # (a) Default 2-regime auto-tuning: per-dataset GMM finds the
-#     foreground/background split, λ is auto-set, CC over Delaunay neighbors.
+#     foreground/background split, λ is auto-set, CC over neighboring cells.
 cfg = MRFDensityClusterConfig()
 (smld_out, info) = cluster(smld, cfg)
 regimes = smld_out.metadata["mrf_regime_per_emitter"]   # 0..n_regimes per emitter
@@ -268,6 +269,19 @@ peak at k = 15–20, so the `density_k=20` default is robust.
 
 ## Notes & caveats
 
+- **Points without clusters still give small ones.** With the defaults, about 7% of evenly
+  spread random points end up in clusters of 5 to about 30 (simulated fields of 2000 to 30,000
+  points), because the mixture always has `n_regimes` components.
+- **Localizations around a cell.** A few localizations outside a cell can take the
+  lowest regime for themselves and leave the whole cell as foreground: in a simulated uniform cell of
+  4241 localizations without clusters, 5 stray ones around it made 97% of the cell one
+  cluster. Keep the localizations of the cell first: those with [`in_cell`](@ref) from
+  `classify_emitters(smld, KdeValleyConfig())` had no cluster above 1.1% of the cell in four
+  such simulations.
+- **Clusters on the edge of the field.** With few localizations between them, clusters
+  along a straight border can still get one label: of 100 simulated pairs of neighbors 1.2 µm apart
+  on the border, 12 were joined with a background of 3 µm⁻² and none with 0.5, 1 or 10 µm⁻²
+  (up to 0.4.4 nearly all were).
 - **2D only.** `use_3d=true` raises `ArgumentError` (DelaunayTriangulation.jl
   provides no 3D Voronoi). Use `DBSCANConfig` or `HierarchicalConfig` for 3D.
 - **Groups with fewer than 3 points** are tagged all-noise (too small to

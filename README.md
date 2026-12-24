@@ -76,7 +76,7 @@ Good default choice: scales to large datasets, no O(n²) memory, works in 2D and
 Density clustering via Voronoi tessellation, following
 [Levet et al., Nat. Methods 2015](https://doi.org/10.1038/nmeth.3579).
 A localization is "dense" when its Voronoi cell area is smaller than
-`mean_area / density_factor`; dense Delaunay-adjacent points form clusters.
+`mean_area / density_factor`; dense points whose cells share a side form clusters.
 
 ```julia
 cfg = VoronoiConfig(
@@ -137,7 +137,7 @@ extracting clusters via connected components on the foreground.
 
 ```julia
 # Default 2-regime auto-tuning: GMM finds the foreground/background split
-# per dataset; smoothness λ is auto-set; CC over Delaunay neighbors.
+# per dataset; smoothness λ is auto-set; CC over neighboring cells.
 cfg = MRFDensityClusterConfig(min_points = 10)
 (smld_out, info) = cluster(smld, cfg)
 regimes = smld_out.metadata["mrf_regime_per_emitter"]   # 0..n_regimes per emitter

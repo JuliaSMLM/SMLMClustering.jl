@@ -24,6 +24,14 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test cfg2.remove_unclustered === true
     end
 
+    @testset "the output has its own metadata" begin
+        smld = _make_2d_smld([(1.0, 1.0, 1), (1.01, 1.0, 1), (1.0, 1.01, 1)])
+        smld.metadata["kept"] = 1
+        out = cluster(smld, DBSCANConfig(eps_nm = 50.0, min_points = 2))[1]
+        out.metadata["added"] = 2
+        @test out.metadata["kept"] == 1 && !haskey(smld.metadata, "added")
+    end
+
     @testset "a border point's own neighbors are not added (classical DBSCAN)" begin
         # eps = 100 nm, min_points = 4. P1..P4 form a core blob; Q is 90 nm from P3
         # and > 100 nm from P1, P2, P4, so N(Q) = {Q, P3, R} (3 < 4): Q is a border

@@ -3,7 +3,7 @@
 # Localizations are clustered by local Voronoi-cell density: each point's cell
 # area is compared against the group's mean area; points in cells smaller than
 # `mean_area / density_factor` are "dense" and get agglomerated into clusters
-# via connected components over the Delaunay adjacency graph. Small components
+# via connected components over neighboring cells. Small components
 # are relabeled noise via `min_points`.
 #
 # Reference: Levet et al., "SR-Tesseler: a method to segment and quantify
@@ -26,7 +26,7 @@ localizations.
 2. A localization is **dense** when its cell area is smaller than
    `mean_cell_area / density_factor` (equivalently, its local density exceeds
    `density_factor × mean_density`).
-3. Dense points that are Delaunay-adjacent are merged into clusters via
+3. Dense points whose clipped cells share a side are merged into clusters via
    connected components.
 4. Clusters with fewer than `min_points` members are relabeled noise
    (`id = 0`); the rest are renumbered compactly `1..K` within the group.
@@ -123,8 +123,8 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::VoronoiConfig)
                 "coordinates; deduplicate input localizations before calling cluster()."))
 
         # Cell areas clipped to the convex hull, each computed directly
-        # (_voronoi_cell_areas); `tri` serves the adjacency below.
-        areas, tri = _voronoi_cell_areas(pts)
+        # (_voronoi_cell_areas), and the pairs of neighboring cells.
+        areas, edges = _voronoi_cell_areas(pts)
 
         # Dense ⇔ cell area < mean_area / density_factor.
         mean_area = sum(areas) / n
@@ -134,26 +134,8 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::VoronoiConfig)
             dense[j] = areas[j] < area_thresh
         end
 
-        # Connected components on dense points via Delaunay adjacency
-        # (ghost neighbour -1 is filtered).
-        raw_labels = zeros(Int, n)
-        k_raw = 0
-        stack = Int[]
-        @inbounds for seed in 1:n
-            (dense[seed] && raw_labels[seed] == 0) || continue
-            k_raw += 1
-            raw_labels[seed] = k_raw
-            push!(stack, seed)
-            while !isempty(stack)
-                v = pop!(stack)
-                for w in DelaunayTriangulation.get_neighbours(tri, v)
-                    if w > 0 && dense[w] && raw_labels[w] == 0
-                        raw_labels[w] = k_raw
-                        push!(stack, w)
-                    end
-                end
-            end
-        end
+        # Connected components of the dense points over neighboring cells.
+        raw_labels, k_raw = _connected_components_bfs(_build_adj(n, edges), dense)
 
         # Tally raw component sizes, drop those below min_points, compact relabel.
         raw_counts = zeros(Int, k_raw)

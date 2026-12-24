@@ -4,6 +4,27 @@ using Test
 using Random
 include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
 
+# Six clusters 1.2 um apart along a straight border of the field, 10 localizations per um²
+# around them; each keeps its own label.
+@testset "clusters along the edge of the field" begin
+    rng = Xoshiro(12)
+    pts = [(8rand(rng), 8rand(rng), 1) for _ in 1:640]
+    for k in 1:6, _ in 1:60
+        push!(pts, (abs(0.03randn(rng)), 0.4 + 1.2k + 0.03randn(rng), 1))
+    end
+    smld = _make_2d_smld(pts)
+    for cfg in (VoronoiConfig(), MRFDensityClusterConfig())
+        ids = [e.id for e in cluster(smld, cfg)[1].emitters]
+        most(v) = argmax(l -> count(==(l), v), unique(v))
+        labels = [most(filter(>(0), ids[(640 + 60k - 59):(640 + 60k)])) for k in 1:6]
+        @test allunique(labels)
+        for (k, l) in enumerate(labels)
+            ys = [pts[i][2] for i in eachindex(ids) if ids[i] == l]
+            @test maximum(abs.(ys .- (0.4 + 1.2k))) < 0.6
+        end
+    end
+end
+
 @testset "Voronoi backend" begin
 
     @testset "config construction" begin
@@ -258,12 +279,21 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test relerr(pz(0.0)) < 1e-12
         q = pz(0.0)
         @test all(isapprox.(areas(q[[3, 1, 4, 2]]), areas(q)[[3, 1, 4, 2]]; rtol = 1e-12))  # cut order may differ
-        # On a grid (cocircular points) the triangulation, and so the Delaunay edges the
-        # Voronoi clustering links cells by, are the same for every order of the points.
+        # The pairs of cells that share a side, which the clustering links cells by. On a
+        # grid they are the 24 pairs one step apart, in every order of the points: cells
+        # across a diagonal meet in a point only.
         grid = [(Float64(i), Float64(j)) for i in 0:3 for j in 0:3]
-        edges(p, perm) = Set(Set(perm[[e...]]) for e in SMLMClustering.DelaunayTriangulation.each_solid_edge(
-            last(SMLMClustering._voronoi_cell_areas(p[perm]))))
-        @test all(edges(grid, randperm(Xoshiro(r), 16)) == edges(grid, collect(1:16)) for r in 1:20)
+        pairs_(p, perm = eachindex(p)) =
+            Set(Set(perm[[e...]]) for e in last(SMLMClustering._voronoi_cell_areas(p[perm])))
+        steps = Set(Set((i, j)) for i in 1:16 for j in 1:16
+                    if sum(abs, grid[i] .- grid[j]) == 1)
+        @test length(steps) == 24
+        @test all(pairs_(grid, randperm(Xoshiro(r), 16)) == steps for r in 1:20)
+        # Two points on a straight border with a third just inside it between them: their
+        # cells meet only outside the hull. Without the third they share a side.
+        border = [(0.0, 0.0), (0.0, 10.0), (12.0, 0.0), (12.0, 10.0), (0.1, 5.0)]
+        @test !(Set((1, 2)) in pairs_(border))
+        @test Set((1, 2)) in pairs_(border[1:4])
         # Points on hull edges are dropped from the polygon that is cut; the cells stay.
         @test SMLMClustering._hull_corners([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]) ==
               [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]

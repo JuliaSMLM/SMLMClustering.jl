@@ -213,8 +213,10 @@ _prec_blob(rng, cx, cy, σ, n; dataset = 1) =
         usual = @allocated cluster(smld, cfg)
         smld.emitters[1].σ_x = smld.emitters[1].σ_y = 1.0
         @test (@allocated cluster(smld, cfg)) < 3 * usual
-        smld.emitters[1].σ_x = NaN
-        @test_throws "is NaN" cluster(smld, cfg)
+        for bad in (NaN, Inf)       # Inf joined the whole field into one cluster
+            smld.emitters[1].σ_x = bad
+            @test_throws "is NaN or Inf" cluster(smld, cfg)
+        end
         # precisions that are zero or negative
         em = [Emitter3DFit{Float64}(1.0 + dx, 1.0, 0.0, 1000.0, 10.0, s, s, sz, 50.0, 2.0; frame = 1, dataset = 1)
               for (dx, s, sz) in ((0.0, 0.02, 0.02), (0.005, 0.01, -0.01), (0.007, 0.0, 0.0))]

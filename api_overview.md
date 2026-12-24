@@ -343,7 +343,7 @@ run after FrameConnect / BaGoL (which use `track_id`, leaving `id` free).
 |---------|------|
 | `SMLMData` | `BasicSMLD`, emitter types, `AbstractSMLMConfig`, `AbstractSMLMInfo` |
 | `Clustering` | `hclust`, `cutree` (hierarchical backend) |
-| `DelaunayTriangulation` | Voronoi tessellation and Delaunay adjacency (Voronoi/MRF backends) |
+| `DelaunayTriangulation` | Voronoi tessellation and neighboring cells (Voronoi/MRF backends) |
 | `AdaptivePredicates` | Exact geometric predicates for EdgeClassify's built-in alpha-shape Delaunay |
 | `NearestNeighbors` | KDTree neighbor queries (most backends and EdgeClassify) |
 | `Random` | Seeded RNG (`Xoshiro`) for reproducible Hopkins repeats |
