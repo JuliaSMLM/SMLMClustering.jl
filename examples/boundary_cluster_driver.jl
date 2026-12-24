@@ -29,7 +29,7 @@ const _DEFAULT_PARAMS = Dict{String,Any}(
     "plotting"      => true,
     "pixel_size_nm" => 5.0,
     "dbscan"        => Dict{String,Any}("eps_nm" => 25.0, "min_points" => 3),
-    "boundary"      => Dict{String,Any}("shrink" => 0.05),
+    "boundary"      => Dict{String,Any}("shrink" => 0.5),
     "plot"          => Dict{String,Any}("colormap" => "inferno", "color_by" => "id",
                                          "categorical" => true, "show_centroids" => false),
 )

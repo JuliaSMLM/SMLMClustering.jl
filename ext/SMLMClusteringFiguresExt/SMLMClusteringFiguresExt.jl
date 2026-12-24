@@ -184,6 +184,7 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
         ylabel    = "y (μm)",
         title     = "Clusters: $n_clustered / $n_total localizations clustered",
         yreversed = true,   # SMLM y increases downward (camera convention)
+        aspect    = DataAspect(),
     )
 
     # Display the rendered image.

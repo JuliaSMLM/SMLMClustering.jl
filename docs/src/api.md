@@ -55,7 +55,7 @@ VoronoiDensityConfig
 LocalContrastFeature
 ```
 
-## Cluster outlines and statistics
+## Outlines of labeled clusters
 
 ```@docs
 boundary_clusters
