@@ -14,7 +14,7 @@
 #           → sorted ascending by mean (regime 1 = lowest density).
 #      Per-emitter unary cost matrix `U[i, k] = -log(w_k * N(log_rho[i] | μ_k, σ_k²))`.
 #   3. Multi-class Potts MRF refinement via Iterated Conditional Modes (ICM)
-#      over the Delaunay neighbor graph (default) or a k-NN graph.
+#      over the graph of neighboring Voronoi cells (default) or a k-NN graph.
 #      Auto-tuned smoothness λ when not user-overridden.
 #   4. Connected components on the foreground (regime ≥ 2) over the same
 #      neighbor graph, with `min_points` size filter.

@@ -137,7 +137,7 @@ extracting clusters via connected components on the foreground.
 
 ```julia
 # Default 2-regime auto-tuning: GMM finds the foreground/background split
-# per dataset; smoothness λ is auto-set; CC over Delaunay neighbors.
+# per dataset; smoothness λ is auto-set; CC over neighboring cells.
 cfg = MRFDensityClusterConfig(min_points = 10)
 (smld_out, info) = cluster(smld, cfg)
 regimes = smld_out.metadata["mrf_regime_per_emitter"]   # 0..n_regimes per emitter

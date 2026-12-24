@@ -52,9 +52,9 @@ $f$ demands a smaller cell (higher density) to qualify, so fewer points pass.
 Clusters are then the **connected components of the dense points over neighboring
 cells**: starting from each unlabeled dense point, the search walks to dense points
 whose clipped cells share a side with it, one component at a time. Cells that would
-meet only outside the convex hull are not neighbors, so clusters along a straight
-border of the field stay separate (up to 0.4.4 they could merge over micrometers). Each raw component whose size is at least
-`min_points` becomes a cluster; smaller components are relabeled noise (`id = 0`).
+meet only outside the convex hull are not neighbors; up to 0.4.4 they were, and clusters
+along a straight border of the field merged over micrometers. Each raw component whose
+size is at least `min_points` becomes a cluster; smaller components are relabeled noise (`id = 0`).
 Surviving clusters are renumbered compactly `1..K` within the group.
 
 ## Configuration
@@ -65,7 +65,7 @@ set what you want to change.
 | field | default | unit | meaning |
 |---|---|---|---|
 | `density_factor` | `2.0` | — | density threshold multiplier $f$; a point is dense when its cell area `< mean_area / density_factor`. Higher → stronger density required → fewer dense points. Must be `> 0` |
-| `min_points` | `5` | count | minimum cluster size; Delaunay components smaller than this become noise. Must be `≥ 1` |
+| `min_points` | `5` | count | minimum cluster size; connected groups smaller than this become noise. Must be `≥ 1` |
 | `use_3d` | `false` | bool | must be `false` — 3D Voronoi clustering is not supported (see caveats) |
 | `per_dataset` | `true` | bool | cluster within each dataset independently, so `(dataset, id)` uniquely identifies a cluster across a multi-dataset SMLD |
 | `remove_unclustered` | `false` | bool | if `true`, drop noise emitters (`id == 0`) from the returned SMLD |
@@ -128,6 +128,10 @@ given `id` only identifies a unique cluster together with its `dataset`.
   generator set, so generators on the hull get cells smaller than their true
   infinite-plane area, and more of them count as dense than inside the field. This can bias the mean-area estimate on very small groups;
   for SMLM datasets with thousands of localizations the effect is second-order.
+- **Clusters on the edge of the field.** With few localizations between them, clusters
+  along a straight border can still get one label, because cells cut by the border are
+  small and count as dense: of 100 pairs of neighbors 1.2 µm apart on the border, 10, 8, 4
+  and 0 were joined with a background of 0.5, 1, 3 and 10 µm⁻² (up to 0.4.4 nearly all were).
 - **Points without clusters still give small ones.** Cell areas of evenly spread random
   points vary, and some small cells touch by chance. With the defaults, about 5% of such
   points end up in clusters of 5 to 16, about one cluster for every 150 points (simulated

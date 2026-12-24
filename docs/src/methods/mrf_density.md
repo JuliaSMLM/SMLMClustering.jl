@@ -140,7 +140,7 @@ raises `ArgumentError`.
 
 ```julia
 # (a) Default 2-regime auto-tuning: per-dataset GMM finds the
-#     foreground/background split, λ is auto-set, CC over Delaunay neighbors.
+#     foreground/background split, λ is auto-set, CC over neighboring cells.
 cfg = MRFDensityClusterConfig()
 (smld_out, info) = cluster(smld, cfg)
 regimes = smld_out.metadata["mrf_regime_per_emitter"]   # 0..n_regimes per emitter
@@ -277,6 +277,10 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   4241 localizations without clusters, 5 stray ones around it made 97% of the cell one
   cluster. Keep the localizations of the cell first, for example those with
   [`in_cell`](@ref) from [`classify_emitters`](@ref); the largest cluster then had 0.4%.
+- **Clusters on the edge of the field.** With few localizations between them, clusters
+  along a straight border can still get one label: of 100 pairs of neighbors 1.2 µm apart
+  on the border, 12 were joined with a background of 3 µm⁻² and none with 0.5, 1 or 10 µm⁻²
+  (up to 0.4.4 nearly all were).
 - **2D only.** `use_3d=true` raises `ArgumentError` (DelaunayTriangulation.jl
   provides no 3D Voronoi). Use `DBSCANConfig` or `HierarchicalConfig` for 3D.
 - **Groups with fewer than 3 points** are tagged all-noise (too small to
