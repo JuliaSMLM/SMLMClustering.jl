@@ -269,6 +269,14 @@ peak at k = 15–20, so the `density_k=20` default is robust.
 
 ## Notes & caveats
 
+- **Points without clusters still give small ones.** With the defaults, about 7% of evenly
+  spread random points end up in clusters of 5 to about 30 (simulated fields of 2000 to 30,000
+  points), because the mixture always has `n_regimes` components.
+- **Localizations around a cell.** A few localizations outside a cell can take the
+  lowest regime for themselves and leave the whole cell as foreground: in a uniform cell of
+  4241 localizations without clusters, 5 stray ones around it made 97% of the cell one
+  cluster. Keep the localizations of the cell first, for example those with
+  [`in_cell`](@ref) from [`classify_emitters`](@ref); the largest cluster then had 0.4%.
 - **2D only.** `use_3d=true` raises `ArgumentError` (DelaunayTriangulation.jl
   provides no 3D Voronoi). Use `DBSCANConfig` or `HierarchicalConfig` for 3D.
 - **Groups with fewer than 3 points** are tagged all-noise (too small to

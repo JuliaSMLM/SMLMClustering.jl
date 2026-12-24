@@ -128,6 +128,16 @@ given `id` only identifies a unique cluster together with its `dataset`.
   generator set, so generators on the hull get cells smaller than their true
   infinite-plane area, and more of them count as dense than inside the field. This can bias the mean-area estimate on very small groups;
   for SMLM datasets with thousands of localizations the effect is second-order.
+- **Points without clusters still give small ones.** Cell areas of evenly spread random
+  points vary, and some small cells touch by chance. With the defaults, about 5% of such
+  points end up in clusters of 5 to 16, about one cluster for every 150 points (simulated
+  fields of 2000 to 30,000 points). A `density_factor` of 3 left a tenth of them, a `min_points`
+  of 20 none. Run a random field of the same size and density to see what the settings give.
+- **Localizations around a cell.** The threshold comes from the mean cell area, and a few
+  localizations outside a cell have very large ones. In a uniform cell of 4241
+  localizations without clusters, 100 stray ones around it made 81% of the cell one
+  cluster; without them the largest cluster had 0.3%. Keep the localizations of the cell
+  first, for example those with [`in_cell`](@ref) from [`classify_emitters`](@ref).
 - **Scaling.** Cluster membership is governed by the *relative* density threshold
   `mean_area / density_factor`, not an absolute length, so the result is essentially
   invariant to a uniform global scaling of the coordinates within a group (up to

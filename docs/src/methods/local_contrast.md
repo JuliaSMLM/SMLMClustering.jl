@@ -54,6 +54,11 @@ $k_b$ nearest neighbors (excluding self, skipping any non-finite $f_j$). The med
 (rather than the mean) tolerates a small number of locally elevated neighbors without
 dragging the baseline up.
 
+Beside a straight border of the field up to half of the circle around a point is empty, so
+$f_i$ is too low there, by at most $\log 2 = 0.69$ (at a corner $\log 4$), and $c_i$ with it:
+in random fields without clusters, points within 0.2 µm of the border had a median contrast
+of −0.39 at 50 µm⁻² and −0.16 at 300 µm⁻² (`density_k = 20`, `background_k = 200`).
+
 **3. Contrast.** The per-emitter feature is the difference
 
 ```math
