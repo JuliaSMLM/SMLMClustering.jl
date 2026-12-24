@@ -50,7 +50,7 @@ overlay cluster indicators derived from `smld_out` (emitter `.id` field).
 The rendered image uses SMLMRender's `GaussianRender` strategy (or
 `cfg.render_strategy` if set) with the pixel size and colormap specified in
 `cfg`.  With `color_by = :id` the image is made from `smld_out`, whose ids are the
-clusters.  Physical μm coordinates are recovered from the emitter data so that
+clusters; when `smld_out` is empty, `smld` is drawn by density in the default colormap.  Physical μm coordinates are recovered from the emitter data so that
 boundary polygons and centroid markers align correctly with the rendered
 image.
 
@@ -72,10 +72,14 @@ plot_clusters(args...; kwargs...) = error(
 
 # What the figure shows, apart from Makie, so that it can be tested without it.
 
-# The localizations of the image: ids are cluster labels only in smld_out (which is empty
-# when nothing was clustered and the noise was removed).
-_plotted(smld, smld_out, cfg::ClusterPlotConfig) =
-    cfg.color_by === :id && !isempty(smld_out.emitters) ? smld_out : smld
+# The localizations of the image, the field that colors them, and the colormap. Ids are
+# cluster labels only in smld_out. When that is empty (nothing was clustered and the noise
+# was removed), the input is drawn by density, because its ids are not clusters.
+function _plotted(smld, smld_out, cfg::ClusterPlotConfig)
+    cfg.color_by === :id || return smld, cfg.color_by, cfg.colormap
+    isempty(smld_out.emitters) && return smld, nothing, ClusterPlotConfig().colormap
+    return smld_out, :id, cfg.colormap
+end
 
 # Mean position of each cluster (µm).
 function _cluster_centers(smld_out, cfg::ClusterPlotConfig)

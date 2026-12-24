@@ -152,15 +152,15 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
     # ── 1. Render the Gaussian background image ───────────────────────────────
     # render() in pixel_size mode derives data bounds from emitter positions
     # and adds a 5 % margin on each side (SMLMRender default).
-    shown = SMLMClustering._plotted(smld, smld_out, cfg)
+    shown, color_by, colormap = SMLMClustering._plotted(smld, smld_out, cfg)
     (bg_img, _) = render(shown, RenderConfig(
         strategy        = strategy,
         pixel_size      = cfg.pixel_size_nm,
-        colormap        = cfg.colormap,
+        colormap        = colormap,
         scalebar        = cfg.scalebar,
         scalebar_length = cfg.scalebar_length,
-        color_by        = cfg.color_by,
-        categorical     = cfg.categorical,
+        color_by        = color_by,
+        categorical     = cfg.categorical && color_by !== nothing,
     ))
 
     # ── 2. Physical range of the image ────────────────────────────────────────
