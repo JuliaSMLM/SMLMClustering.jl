@@ -602,5 +602,5 @@ plot_clusters(smld, smld_out, cfg::ClusterPlotConfig) -> Figure
 | `per_dataset` | `Bool` | `true` | `(dataset, id)` names a cluster; use the value the `cluster` call had |
 
 - `ClusterBoundaryInfo`: `cluster_keys` (sorted `(dataset, id)`), `boundaries_x`, `boundaries_y` (µm, closed).
-- `ClusterBoundaryStatisticsInfo`: one value per cluster in the order of `cluster_keys`; `NaN` area for points on one line. `boundary_statistics` raises `ArgumentError` when the SMLD's clusters are not those of `binfo`.
+- `ClusterBoundaryStatisticsInfo`: one value per cluster in the order of `cluster_keys`; `NaN` area for points on one line. `boundary_statistics` raises `ArgumentError` when the SMLD's clusters do not have the outlines in `binfo`.
 - Voids inside a cluster are not subtracted from its area.

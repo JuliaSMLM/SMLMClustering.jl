@@ -201,8 +201,8 @@ Size, shape and spacing statistics of every cluster outlined in `binfo`; see
 [`ClusterBoundaryStatisticsInfo`](@ref).
 
 `smld` is the labeled SMLD that `binfo` was made from ([`boundary_clusters`](@ref)). It is not
-changed, and the same object is returned. `ArgumentError` when its clusters are not those of
-`binfo`. `algorithm` is recorded in the result, typically `info.algorithm` of the `cluster`
+changed, and the same object is returned. `ArgumentError` when its clusters do not have the
+outlines in `binfo`, for example after clustering again with other settings. `algorithm` is recorded in the result, typically `info.algorithm` of the `cluster`
 call.
 
 # Example
@@ -219,17 +219,21 @@ function boundary_statistics(smld::SMLMData.BasicSMLD, binfo::ClusterBoundaryInf
     t0 = time_ns()
     groups = _group_emitter_indices(smld.emitters, binfo.per_dataset)
     keys_ = binfo.cluster_keys
-    (length(groups) == length(keys_) && all(in(keys(groups)), keys_)) || throw(ArgumentError(
-        "boundary_statistics: the clusters of the SMLD are not those of binfo; pass the SMLD " *
-        "that boundary_clusters was given."))
+    other_smld() = throw(ArgumentError(
+        "boundary_statistics: the clusters of the SMLD do not have the outlines in binfo; pass " *
+        "the SMLD that boundary_clusters was given."))
+    (length(groups) == length(keys_) && all(in(keys(groups)), keys_)) || other_smld()
     points = [NTuple{2,Float64}[(e.x, e.y) for e in view(smld.emitters, groups[key])] for key in keys_]
     outline(P, shrink) = boundary_cluster(first.(P), last.(P); shrink = shrink)
     indices = [outline(P, binfo.shrink) for P in points]
+    rings = [P[ring] for (P, ring) in zip(points, indices)]
+    all(first.(rings[j]) == binfo.boundaries_x[j] && last.(rings[j]) == binfo.boundaries_y[j]
+        for j in eachindex(rings)) || other_smld()
     indicesConvex = [outline(P, 0) for P in points]
     indicesTight = [outline(P, 1) for P in points]
     hulls = [P[ring] for (P, ring) in zip(points, indicesConvex)]
 
-    ap = [_area_perimeter(collect(zip(x, y))) for (x, y) in zip(binfo.boundaries_x, binfo.boundaries_y)]
+    ap = _area_perimeter.(rings)
     ap_convex = _area_perimeter.(hulls)
     ap_tight = [_area_perimeter(P[ring]) for (P, ring) in zip(points, indicesTight)]
     area, perimeter = first.(ap), last.(ap)

@@ -25,7 +25,7 @@ shrink = 0.5   # 0 = convex hull, 1 = tightest outline that holds every point
 
 # -> ClusterPlotConfig(; kw...); only used if plotting = true
 [plot]
-colormap       = "inferno"  # good contrast for SMLM density images
+colormap       = "tab20"    # distinct colors; "inferno" suits an image not colored by id
 color_by       = "id"       # color each localization by its cluster id
 categorical    = true
 show_centroids = false

@@ -152,7 +152,8 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
     # ── 1. Render the Gaussian background image ───────────────────────────────
     # render() in pixel_size mode derives data bounds from emitter positions
     # and adds a 5 % margin on each side (SMLMRender default).
-    (bg_img, _) = render(smld, RenderConfig(
+    shown = SMLMClustering._plotted(smld, smld_out, cfg)
+    (bg_img, _) = render(shown, RenderConfig(
         strategy        = strategy,
         pixel_size      = cfg.pixel_size_nm,
         colormap        = cfg.colormap,
@@ -163,26 +164,16 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
     ))
 
     # ── 2. Physical range of the image ────────────────────────────────────────
-    # The image starts 5 % of the data's span before the data (at least one pixel is
-    # taken as the span) and covers whole pixels from there.
     px = cfg.pixel_size_nm / 1000
-    function image_range(v, n_px)
-        lo, hi = extrema(v)
-        start = (lo + hi) / 2 - max(hi - lo, px) * 0.55
-        return (start, start + n_px * px)
-    end
-    x_range = image_range([e.x for e in smld.emitters], size(bg_img, 2))
-    y_range = image_range([e.y for e in smld.emitters], size(bg_img, 1))
+    x_range = SMLMClustering._image_range([e.x for e in shown.emitters], size(bg_img, 2), px)
+    y_range = SMLMClustering._image_range([e.y for e in shown.emitters], size(bg_img, 1), px)
 
     # ── 3. Assemble the figure ────────────────────────────────────────────────
-    n_clustered = count(e -> e.id > 0, smld_out.emitters)
-    n_total     = length(smld_out.emitters)
-
     fig = Figure(size = cfg.figure_size)
     ax  = Axis(fig[1, 1];
         xlabel    = "x (μm)",
         ylabel    = "y (μm)",
-        title     = "Clusters: $n_clustered / $n_total localizations clustered",
+        title     = SMLMClustering._cluster_plot_title(smld, smld_out),
         yreversed = true,   # SMLM y increases downward (camera convention)
         aspect    = DataAspect(),
     )
@@ -195,14 +186,7 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
 
     # ── 4. Cluster centroid markers ───────────────────────────────────────────
     if cfg.show_centroids
-        # Mean position of each cluster, by (dataset, id); id == 0 is noise.
-        sums = Dict{Tuple{Int,Int},NTuple{3,Float64}}()
-        for e in smld_out.emitters
-            e.id > 0 || continue
-            key = (e.dataset, e.id)
-            sums[key] = get(sums, key, (0.0, 0.0, 0.0)) .+ (e.x, e.y, 1.0)
-        end
-        centers = [Point2f(sx / n, sy / n) for (sx, sy, n) in values(sums)]
+        centers = Point2f.(SMLMClustering._cluster_centers(smld_out, cfg))
         isempty(centers) || scatter!(ax, centers; marker = :xcross,
                                      markersize = cfg.centroid_size, color = cfg.centroid_color)
     end

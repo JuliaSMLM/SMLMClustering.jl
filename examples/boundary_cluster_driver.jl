@@ -30,7 +30,7 @@ const _DEFAULT_PARAMS = Dict{String,Any}(
     "pixel_size_nm" => 5.0,
     "dbscan"        => Dict{String,Any}("eps_nm" => 25.0, "min_points" => 3),
     "boundary"      => Dict{String,Any}("shrink" => 0.5),
-    "plot"          => Dict{String,Any}("colormap" => "inferno", "color_by" => "id",
+    "plot"          => Dict{String,Any}("colormap" => "tab20", "color_by" => "id",
                                          "categorical" => true, "show_centroids" => false),
 )
 
@@ -179,7 +179,7 @@ function main()
         png_path2 = joinpath(results_dir, stem * "_dot_clusters.png")
         plot_cfg2 = ClusterPlotConfig(
             pixel_size_nm   = pixel_size_nm,
-            colormap        = get(plot_kw, :colormap, :inferno),
+            colormap        = :inferno,
             render_strategy = GaussianRender(use_localization_precision = false,
                                               fixed_sigma = 1.0),
             boundaries      = binfo,

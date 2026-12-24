@@ -64,7 +64,7 @@ stats(smld; kw...) = boundary_statistics(smld, boundary_clusters(smld, BoundaryC
     end
 
     @testset "small sets with a known outline" begin
-        # MATLAB's boundary() gives 1 4 5 8 1 for these points at shrink 0, 0.5 and 1.
+        # The answer of MATLAB's boundary() at shrink 0, 0.5 and 1, as its user reported it.
         x = [0.0, 1, 2, 3, 3, 2, 1, 0]; y = [0.0, 1, 1, 0, 3, 2, 2, 3]
         for shrink in (0, 0.5, 1)
             @test boundary_cluster(x, y; shrink) == [1, 4, 5, 8, 1]
@@ -128,6 +128,13 @@ stats(smld; kw...) = boundary_statistics(smld, boundary_clusters(smld, BoundaryC
         @test s.min_c2c_dist ≈ sqrt(8) atol = 0.02
         # Another SMLD than the one that was outlined.
         @test_throws ArgumentError boundary_statistics(smld, binfo)
+        # The same clusters by name, but labeled again with a smaller radius: other outlines.
+        again = cluster(smld, DBSCANConfig(eps_nm = 12.0, min_points = 5))[1]
+        for e in again.emitters
+            e.id > 1 && (e.id = 0)
+        end
+        @test boundary_clusters(again, BoundaryClustersConfig())[2].cluster_keys == binfo.cluster_keys
+        @test_throws "outlines in binfo" boundary_statistics(again, binfo)
         # No clusters.
         empty_ = stats(smld)
         @test empty_.n_clusters == 0 && isempty(empty_.area) && isnan(empty_.min_c2c_dist)
@@ -177,6 +184,24 @@ stats(smld; kw...) = boundary_statistics(smld, boundary_clusters(smld, BoundaryC
         s = stats(labeled(((c, 1, i) for (i, c) in enumerate(cs))...))
         hulls = [collect(zip(c...))[k] for (c, k) in zip(cs, s.indicesConvex)]
         @test s.min_e2e_dists ≈ [minimum(SC._hull_distance(hulls[i], hulls[j]) for j in 1:40 if j != i) for i in 1:40]
+    end
+
+    @testset "what plot_clusters shows" begin
+        # One cluster seen in two datasets, one more in the first, and noise.
+        smld = labeled((([1.0, 1.2], [1.0, 1.0]), 1, 1), (([1.0, 1.2], [1.4, 1.4]), 2, 1),
+                       (([3.0], [2.0]), 1, 2), (([4.0, 5.0], [4.0, 5.0]), 1, 0))
+        pooled = boundary_clusters(smld, BoundaryClustersConfig(per_dataset = false))[2]
+        centers(; kw...) = SC._cluster_centers(smld, ClusterPlotConfig(; kw...))
+        flat(v) = collect(Iterators.flatten(v))
+        @test flat(centers(boundaries = pooled)) ≈ [1.1, 1.2, 3.0, 2.0]
+        @test centers(per_dataset = false) == centers(boundaries = pooled)
+        @test flat(centers()) ≈ [1.1, 1.0, 3.0, 2.0, 1.1, 1.4]
+        without_noise = BasicSMLD(filter(e -> e.id != 0, smld.emitters), smld.camera, 1, 2)
+        @test SC._cluster_plot_title(smld, without_noise) == "Clusters: 5 / 7 localizations clustered"
+        @test SC._plotted(smld, without_noise, ClusterPlotConfig()) === smld
+        @test SC._plotted(smld, without_noise, ClusterPlotConfig(color_by = :id)) === without_noise
+        @test collect(SC._image_range([1.0, 3.0], 221, 0.01)) ≈ [0.9, 3.11]
+        @test collect(SC._image_range([1.0, 1.0], 2, 0.01)) ≈ [0.9945, 1.0145]
     end
 
     @testset "from simulation to statistics" begin

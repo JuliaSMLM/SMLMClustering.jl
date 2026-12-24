@@ -73,8 +73,9 @@ dataset only, unless the datasets were pooled.
 | `min_c2c_dists`, `min_e2e_dists` | distance to the nearest other cluster, between centers and between hulls (µm) |
 
 The four shape descriptors are 1 for a disc or a convex cluster and smaller otherwise. The
-outline of a few points is ragged, so they stay below 1 for a round cluster too: `convexity`
-is 0.89 for 5000 points spread evenly over a disc. Compare clusters of similar point counts.
+tight outline is ragged, so they stay below 1 for a round cluster too, and they scatter: over 20
+simulated discs of 5000 points, `convexity` ran from 0.79 to 0.92. Compare clusters of similar
+point counts.
 
 A cluster whose points lie on one line or in one place has no area: `area`, `perimeter` and
 what follows from them are `NaN`.

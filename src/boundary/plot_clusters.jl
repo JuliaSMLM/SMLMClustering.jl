@@ -20,13 +20,14 @@ Base.@kwdef struct ClusterPlotConfig <: SMLMData.AbstractSMLMConfig
     scalebar        :: Bool     = false     # draw a physical scale bar on the rendered image
     scalebar_length :: Float64  = 1.0       # μm — explicit length
     render_strategy :: Any      = nothing   # background rendering strategy; nothing = SMLMRender's GaussianRender()
-    color_by        :: Union{Symbol, Nothing} = nothing  # field to color localizations by (e.g. :id)
+    color_by        :: Union{Symbol, Nothing} = nothing  # field to color localizations by; :id colors by cluster (with categorical = true and a colormap such as :tab20)
     categorical     :: Bool     = false     # treat color_by field as categorical
 
     # ── cluster centroid markers ───────────────────────────────────
     show_centroids :: Bool    = true    # draw ×  at each cluster's centroid
     centroid_size  :: Float64 = 12.0    # marker size in screen points
     centroid_color :: Any     = :white  # marker colour (any Makie-compatible colour)
+    per_dataset    :: Bool    = true    # as in the `cluster` call; `boundaries.per_dataset` is used when boundaries are given
 
     # ── boundary-polygon overlay (optional) ───────────────────────
     # Pass the ClusterBoundaryInfo returned by boundary_clusters() to draw
@@ -48,7 +49,8 @@ overlay cluster indicators derived from `smld_out` (emitter `.id` field).
 
 The rendered image uses SMLMRender's `GaussianRender` strategy (or
 `cfg.render_strategy` if set) with the pixel size and colormap specified in
-`cfg`.  Physical μm coordinates are recovered from the emitter data so that
+`cfg`.  With `color_by = :id` the image is made from `smld_out`, whose ids are the
+clusters.  Physical μm coordinates are recovered from the emitter data so that
 boundary polygons and centroid markers align correctly with the rendered
 image.
 
@@ -67,3 +69,29 @@ and `SMLMRender` (`using CairoMakie, SMLMRender`).
 plot_clusters(args...; kwargs...) = error(
     "plot_clusters requires the SMLMClusteringFiguresExt extension — load BOTH " *
     "CairoMakie and SMLMRender (`using CairoMakie, SMLMRender`).")
+
+# What the figure shows, apart from Makie, so that it can be tested without it.
+
+# The localizations of the image: ids are cluster labels only in smld_out.
+_plotted(smld, smld_out, cfg::ClusterPlotConfig) = cfg.color_by === :id ? smld_out : smld
+
+# Mean position of each cluster (µm).
+function _cluster_centers(smld_out, cfg::ClusterPlotConfig)
+    per_dataset = cfg.boundaries === nothing ? cfg.per_dataset : cfg.boundaries.per_dataset
+    E = smld_out.emitters
+    groups = sort!(collect(_group_emitter_indices(E, per_dataset)); by = first)
+    return NTuple{2,Float64}[(mean(i -> E[i].x, idx), mean(i -> E[i].y, idx)) for (_, idx) in groups]
+end
+
+# The range (µm) that n_px pixels of SMLMRender's image cover on one axis. The image starts
+# 5 % of the span before the data (the span is at least one pixel) and has whole pixels.
+function _image_range(v, n_px::Int, pixel_um::Float64)
+    lo, hi = extrema(v)
+    start = (lo + hi) / 2 - max(hi - lo, pixel_um) * 0.55
+    return (start, start + n_px * pixel_um)
+end
+
+function _cluster_plot_title(smld, smld_out)
+    n_clustered = count(e -> e.id != 0, smld_out.emitters)       # smld_out can lack the noise
+    return "Clusters: $n_clustered / $(length(smld.emitters)) localizations clustered"
+end
