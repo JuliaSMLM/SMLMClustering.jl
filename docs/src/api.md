@@ -55,6 +55,19 @@ VoronoiDensityConfig
 LocalContrastFeature
 ```
 
+## Cluster outlines and statistics
+
+```@docs
+boundary_clusters
+BoundaryClustersConfig
+ClusterBoundaryInfo
+boundary_cluster
+boundary_statistics
+ClusterBoundaryStatisticsInfo
+plot_clusters
+ClusterPlotConfig
+```
+
 ## Edge classification
 
 ```@docs

@@ -67,6 +67,9 @@ input's metadata copied, with the published cell mask added under `"edge_cells"`
 **Edge classification** (`classify_emitters`):
 [Edge / Membrane Classification](@ref) (`OuterPolygonConfig`, `KdeValleyConfig`).
 
+**After labeling**: [Cluster outlines and statistics](@ref) (`boundary_clusters`,
+`boundary_statistics`, `plot_clusters`).
+
 ## Installation
 
 ```julia

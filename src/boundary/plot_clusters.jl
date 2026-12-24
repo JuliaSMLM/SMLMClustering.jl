@@ -8,10 +8,12 @@
 ## ─────────────────────────────────────────────────────────────────────────────
 
 """
-Configuration for `plot_clusters`.  All fields have sensible defaults so the
-caller can override only what matters.
+    ClusterPlotConfig(; pixel_size_nm = 10.0, boundaries = nothing, filename = nothing, ...)
+
+Configuration for [`plot_clusters`](@ref); every field has a default. The rendered image
+has `(span / pixel_size_nm)²` pixels, so a small `pixel_size_nm` is for a small region.
 """
-Base.@kwdef struct ClusterPlotConfig
+Base.@kwdef struct ClusterPlotConfig <: SMLMData.AbstractSMLMConfig
     # ── background render ──────────────────────────────────────────
     pixel_size_nm   :: Float64  = 10.0      # rendered pixel size (nm); smaller = finer detail
     colormap        :: Symbol   = :inferno  # colormap applied to the Gaussian density image
@@ -50,12 +52,12 @@ The rendered image uses SMLMRender's `GaussianRender` strategy (or
 boundary polygons and centroid markers align correctly with the rendered
 image.
 
-## Optional boundary overlay
+# Optional boundary overlay
 If `cfg.boundaries` is a `ClusterBoundaryInfo` (returned by `boundary_clusters`),
 each cluster's boundary polygon is drawn as a coloured closed curve on top of
 the image.  Colours cycle through a small qualitative palette.
 
-## Output
+# Output
 Returns the CairoMakie `Figure`.  If `cfg.filename !== nothing` the figure is
 also saved to that path (format determined by file extension, e.g. ".png").
 

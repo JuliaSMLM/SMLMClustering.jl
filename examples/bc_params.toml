@@ -1,20 +1,16 @@
-# params.toml — for boundary_cluster_driver.jl
-#
-# Usage:
-#   julia --project=. boundary_cluster_driver.jl \
-#       --smld <path.h5> --out <results_dir> [--params params.toml]
+# Settings for boundary_cluster_driver.jl (--params).
 
-per_dataset   = false   # shared by [dbscan] and [boundary] unless overridden
+per_dataset   = true    # cluster each dataset by itself; [dbscan] and [boundary] share it
 plotting      = true
-pixel_size_nm = 1.0     # rendered pixel size (nm); smaller = finer detail
+pixel_size_nm = 5.0     # rendered pixel size (nm); smaller = finer detail
 
 # Optional ROI filter (μm). Delete this whole table to skip ROI filtering
 # and cluster the full field of view.
 [roi]
-x_min = 12.5
-x_max = 17.5
-y_min = 12.5
-y_max = 17.5
+x_min = 0.0
+x_max = 4.0
+y_min = 0.0
+y_max = 4.0
 
 # -> DBSCANConfig(; kw...)
 [dbscan]
@@ -25,7 +21,7 @@ remove_unclustered = false
 
 # -> BoundaryClustersConfig(; kw...)
 [boundary]
-shrink = 0.05  # 0 = convex hull, 1 = tightest alpha-shape
+shrink = 0.5   # 0 = convex hull, 1 = tightest outline that holds every point
 
 # -> ClusterPlotConfig(; kw...); only used if plotting = true
 [plot]

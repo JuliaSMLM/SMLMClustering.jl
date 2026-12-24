@@ -1,362 +1,180 @@
-# Cluster boundary computation: alpha-shape boundary extraction for 2D SMLM data.
+# Cluster outlines: an alpha-shape boundary for each labeled 2D cluster.
 #
-# `boundary_cluster` computes the boundary polygon of a single 2D point cloud,
-# analogous to MATLAB's `boundary(x, y, shrink)`.  The algorithm builds a
-# Delaunay triangulation (via DelaunayTriangulation.jl, already a project
-# dependency), then selects a subset of triangles whose circumradius falls
-# below a data-adaptive threshold controlled by `shrink`:
+# `boundary_cluster` returns the outline of one 2D point cloud, like MATLAB's
+# `boundary(x, y, shrink)`. The Delaunay triangles of the points are kept up to a
+# circumradius set by `shrink`, between two ends:
 #
-#   shrink = 0  →  alpha = max circumradius  →  all triangles included
-#                  ⇒ result equals the convex hull
-#   shrink = 1  →  alpha = min circumradius  →  only the smallest triangles
-#                  ⇒ tightest possible boundary
+#   shrink = 0  →  every triangle: the convex hull
+#   shrink = 1  →  the smallest radius at which the kept triangles still form one piece
+#                  that reaches every point (MATLAB's "one-region" critical alpha)
 #
-# Boundary edges are edges that belong to exactly one included triangle
-# (interior edges belong to two; hull edges of excluded regions belong to
-# zero).  The boundary polygon is traced from these edges and returned as a
-# closed, counter-clockwise `Vector{Int}` of indices into the input x/y
-# arrays, with the first index repeated at the end — the same convention
-# as MATLAB's `boundary`.
+# so the outline always holds the whole cluster. `boundary_clusters` applies it to every
+# cluster of a labeled SMLD.
 #
-# `boundary_clusters` applies `boundary_cluster` to every cluster in a
-# labeled SMLD and returns per-cluster boundary polygons as (x, y) coordinate
-# vectors in microns.
+# Triangulation, circumradius and ring tracing are EdgeClassify's.
 #
-# Reference: Edelsbrunner, Kirkpatrick, Seidel, "On the shape of a set of
-# points in the plane," IEEE Trans. Inform. Theory 29(4), 1983.
+# Reference: Edelsbrunner, Kirkpatrick, Seidel, "On the shape of a set of points in the
+# plane," IEEE Trans. Inform. Theory 29(4), 1983.
 
-# ---------------------------------------------------------------------------
-# Internal geometry helpers
-# ---------------------------------------------------------------------------
-
-# Circumradius of the triangle with vertices (ax,ay), (bx,by), (cx,cy).
-# Uses R = abc / (2 |cross|) = abc / (4 Area).
-# Returns Inf for degenerate (zero-area) triangles so they sort to the end
-# and are automatically excluded from any finite alpha complex.
-@inline function _circumradius_2d(ax::Float64, ay::Float64,
-                                   bx::Float64, by::Float64,
-                                   cx::Float64, cy::Float64)
-    # Side lengths
-    ab = sqrt((bx - ax)^2 + (by - ay)^2)
-    bc = sqrt((cx - bx)^2 + (cy - by)^2)
-    ca = sqrt((ax - cx)^2 + (ay - cy)^2)
-    # |2 × Area| via the z-component of the cross product
-    twice_area = abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay))
-    # Guard: treat near-zero-area triangles as degenerate.
-    # Threshold scaled by perimeter² keeps the check dimensionally consistent.
-    twice_area < 1e-14 * (ab * bc + bc * ca + ca * ab + 1e-30) && return Inf
-    return (ab * bc * ca) / (2.0 * twice_area)
-end
-
-# Signed area of a closed polygon given by an index sequence into x/y.
-# Positive ⇒ counter-clockwise; negative ⇒ clockwise (standard math convention).
-# The loop vector must satisfy loop[1] == loop[end] (closed polygon).
-function _signed_area_polygon(x::AbstractVector{<:Real},
-                               y::AbstractVector{<:Real},
-                               loop::Vector{Int})
-    A = 0.0
-    n = length(loop) - 1   # last element repeats first
-    @inbounds for k in 1:n
-        i = loop[k]
-        j = loop[k + 1]
-        A += x[i] * y[j] - x[j] * y[i]
-    end
-    return A * 0.5
-end
-
-# ---------------------------------------------------------------------------
-# Polygon tracing from a boundary-edge adjacency list
-# ---------------------------------------------------------------------------
-
-# Trace a single closed loop starting at `start`.  Visited vertices are
-# removed from `unvisited` in place.  Each vertex in a valid boundary has
-# exactly two neighbors; `prev` is used to avoid immediately back-tracking.
-function _trace_single_loop!(adj::Dict{Int,Vector{Int}},
-                              start::Int,
-                              unvisited::Set{Int})
-    loop = Int[start]
-    delete!(unvisited, start)
-
-    prev = -1
-    v    = start
-
-    # Upper bound prevents infinite loops from malformed adjacency.
-    for _ in 1:(length(adj) + 1)
-        nbrs = get(adj, v, Int[])
-        next = -1
-
-        for w in nbrs
-            w == prev && continue           # don't backtrack
-            if w == start && length(loop) >= 3
-                push!(loop, start)          # close the polygon
-                return loop
+# The corners of the convex hull, counterclockwise from the smallest point (x, then y), as
+# indices into P. Two for points on one line, none for a single place.
+function _convex_hull(P::Vector{NTuple{2,Float64}})
+    order = unique(i -> P[i], sortperm(P))
+    function chain(idx)
+        h = Int[]
+        for i in idx
+            while length(h) >= 2 && AdaptivePredicates.orient2(P[h[end - 1]], P[h[end]], P[i]) <= 0
+                pop!(h)
             end
-            if w in unvisited
-                next = w
-                break
-            end
+            push!(h, i)
         end
-
-        next == -1 && break                 # dead end — shouldn't happen for valid boundary
-
-        push!(loop, next)
-        delete!(unvisited, next)
-        prev = v
-        v    = next
+        return h[1:(end - 1)]
     end
-
-    # Close the loop even if tracing stopped early (degenerate case).
-    isempty(loop) || loop[1] != loop[end] && push!(loop, start)
-    return loop
+    return [chain(order); chain(reverse(order))]
 end
 
-# Trace all connected closed loops from the adjacency list.
-# Returns a Vector of loops; each loop is a closed index sequence.
-function _trace_boundary_loops(adj::Dict{Int,Vector{Int}})
-    unvisited = Set{Int}(keys(adj))
-    loops     = Vector{Vector{Int}}()
-
-    while !isempty(unvisited)
-        start = minimum(unvisited)          # deterministic for reproducibility
-        loop  = _trace_single_loop!(adj, start, unvisited)
-        length(loop) >= 4 && push!(loops, loop)   # need ≥ 3 unique vertices + closing repeat
+# The triangles of circumradius at most r that hang together through shared sides, if they
+# reach all n_places distinct points; else none. `touching` lists the pairs of triangles
+# that share a side. A set that reaches every point has at least n_places − 2 triangles and
+# any other set fewer, so the largest is the one to test.
+function _one_piece(triangles, radius, touching, r, n_places)
+    parent = collect(eachindex(triangles)); sizes = ones(Int, length(triangles))
+    for (s, t) in touching
+        radius[s] <= r && radius[t] <= r && _uf_union!(parent, sizes, s, t)
     end
-
-    return loops
+    kept = findall(<=(r), radius)
+    root = [_uf_find(parent, t) for t in kept]
+    main = argmax(t -> sizes[t], root)
+    piece = triangles[kept[root .== main]]
+    return length(Set(v for t in piece for v in t)) == n_places ? piece : empty(piece)
 end
-
-# ---------------------------------------------------------------------------
-# boundary_cluster: public low-level API
-# ---------------------------------------------------------------------------
 
 """
-    boundary_cluster(x, y; shrink=0.5) -> Vector{Int}
+    boundary_cluster(x, y; shrink = 0.5) -> Vector{Int}
 
-Compute the boundary polygon of a 2D point cloud, analogous to MATLAB's
-`boundary(x, y, shrink)`.
+Outline of a 2D point cloud, like MATLAB's `boundary(x, y, shrink)`.
 
 # Arguments
-- `x`, `y`: coordinate vectors of equal length (in any consistent units).
-- `shrink`: shrink factor in [0, 1] controlling boundary tightness.
-  - `shrink = 0` → convex hull (loosest possible boundary).
-  - `shrink = 1` → alpha shape with the minimum circumradius threshold
-    (tightest boundary; only the most compact Delaunay triangles are kept).
-  - Intermediate values interpolate between these extremes via the quantile
-    of triangle circumradii.
+- `x`, `y`: coordinates, of equal length and in one unit. They must be finite.
+- `shrink`: how closely the outline follows the points, from 0 to 1.
+  - `0`: the convex hull.
+  - `1`: the tightest alpha shape that is one piece and holds every point.
+  - between: the alpha radius moves through the triangle radii between those two ends.
 
 # Returns
-A `Vector{Int}` of indices into `x`/`y` tracing the outer boundary polygon
-in counter-clockwise order.  The polygon is **closed**: `result[1] == result[end]`.
-This matches MATLAB's `boundary` output convention.
+Indices into `x` and `y` around the outline, counterclockwise and closed
+(`result[1] == result[end]`), starting from the point with the smallest `x` (then `y`).
+Every point lies inside or on the outline, and no vertex is visited twice. Voids inside the
+cluster are not cut out. The outline does not depend on the order of the points.
 
-# Edge cases
-- `n < 3` returns `1:n` (all points; no triangulation possible).
-- `n == 3` returns the triangle itself `[1, 2, 3, 1]`.
-- Collinear or near-collinear inputs are handled by DelaunayTriangulation.jl.
-- Degenerate (zero-area) triangles have circumradius `Inf` and are
-  automatically excluded from all non-trivial alpha complexes.
+Points without an outline: `[i, j, i]` for points on one line (`i` and `j` are its ends),
+`[i]` for a single place, and `Int[]` for no points.
 
 # Algorithm
-1. Build the Delaunay triangulation of `(x, y)`.
-2. For each solid (non-ghost) triangle, compute its circumradius.
-3. Set `alpha_radius = quantile(circumradii, 1 − shrink)`:
-   - the `(1−shrink)` quantile of all circumradii.
-4. Include triangles with circumradius ≤ `alpha_radius` in the alpha complex.
-5. Extract boundary edges (edges in exactly one included triangle).
-6. Trace boundary loops; return the largest loop with CCW orientation.
-
-# Performance
-O(n log n) dominated by the Delaunay triangulation.  Circumradius computation
-and edge counting are O(n) with concrete types, `@inbounds`, and a pre-sized
-`Dict`.  Allocation count scales as O(n).
+1. Delaunay triangulation of the distinct points, and the circumradius of each triangle.
+2. The smallest radius `r₁` at which the triangles up to `r₁` form one piece, joined
+   through shared sides, that reaches every point.
+3. The alpha radius is the `1 − shrink` quantile of the triangle radii from `r₁` up.
+4. The outer ring of that piece.
 
 # Example
 ```julia
-using SMLMClustering
 x = randn(500); y = randn(500)
 k = boundary_cluster(x, y; shrink = 0.5)
-# k[i] is an index into x/y; x[k], y[k] traces the boundary polygon.
+# x[k], y[k] trace the outline
 ```
 
 See also: [`boundary_clusters`](@ref), [`BoundaryClustersConfig`](@ref).
 """
-function boundary_cluster(x::AbstractVector{<:Real},
-                           y::AbstractVector{<:Real};
-                           shrink::Float64 = 0.5)
+function boundary_cluster(x::AbstractVector{<:Real}, y::AbstractVector{<:Real}; shrink::Real = 0.5)
     n = length(x)
-    n == length(y) ||
-        throw(ArgumentError(
-            "boundary_cluster: x and y must have the same length " *
-            "(got $(length(x)) and $(length(y)))."))
-    0.0 <= shrink <= 1.0 ||
-        throw(ArgumentError(
-            "boundary_cluster: shrink must be in [0, 1] (got $shrink)."))
-
-    # --- Degenerate small cases ---
+    n == length(y) || throw(ArgumentError(
+        "boundary_cluster: x and y must have the same length (got $n and $(length(y)))."))
+    0 <= shrink <= 1 ||
+        throw(ArgumentError("boundary_cluster: shrink must be in [0, 1] (got $shrink)."))
     n == 0 && return Int[]
-    n == 1 && return [1]
-    n == 2 && return [1, 2, 1]
-    n == 3 && return [1, 2, 3, 1]
+    X = Matrix{Float64}(undef, 2, n)
+    X[1, :] = x; X[2, :] = y
+    _check_coords(X)
+    points = [(X[1, i] + 0.0, X[2, i] + 0.0) for i in 1:n]       # one zero, not -0.0 and 0.0
 
-    # Convert to Float64 tuples required by DelaunayTriangulation.
-    pts = [(Float64(x[i]), Float64(y[i])) for i in 1:n]
-    tri = DelaunayTriangulation.triangulate(pts)
+    hull = _convex_hull(points)
+    isempty(hull) && return [argmin(points)]
+    closed(ring) = [ring; ring[1]]
+    triangles = shrink == 0 ? NTuple{3,Int}[] : EdgeClassify._delaunay_triangles(X)
+    isempty(triangles) && return closed(hull)
 
-    # --- Convex hull shortcut (shrink = 0) ---
-    # get_convex_hull_vertices returns a closed CCW index sequence.
-    if shrink == 0.0
-        return collect(DelaunayTriangulation.get_convex_hull_vertices(tri))
+    radius = [EdgeClassify._circumradius(points[a], points[b], points[c]) for (a, b, c) in triangles]
+    first_with = Dict{Tuple{Int,Int},Int}()
+    touching = Tuple{Int,Int}[]
+    for (t, (a, b, c)) in pairs(triangles), side in (minmax(a, b), minmax(b, c), minmax(c, a))
+        s = get!(first_with, side, t)
+        s == t || push!(touching, (s, t))
     end
+    # Points on one circle (a grid) give equal radii up to rounding: they go together.
+    piece(r) = _one_piece(triangles, radius, touching, r * (1 + 1e-12), length(Set(points)))
 
-    # --- Collect solid triangles ---
-    # each_solid_triangle yields NTuple{3,Int} with positive vertex indices.
-    triangles = NTuple{3,Int}[]
-    for t in DelaunayTriangulation.each_solid_triangle(tri)
-        push!(triangles, t)
+    radii = sort(radius)
+    m = length(radii)
+    # Every point can be reached only through triangles too thin to compute when the
+    # points almost lie on a line: the hull is the outline then.
+    isempty(piece(radii[m])) && return closed(hull)
+    lo, hi = 1, m                       # the first radius that keeps one piece is in lo:hi
+    while lo < hi
+        mid = (lo + hi) ÷ 2
+        isempty(piece(radii[mid])) ? (lo = mid + 1) : (hi = mid)
     end
-    m = length(triangles)
-    m == 0 && return collect(DelaunayTriangulation.get_convex_hull_vertices(tri))
-
-    # --- Circumradius for every solid triangle ---
-    circumradii = Vector{Float64}(undef, m)
-    @inbounds for (k, (i, j, l)) in pairs(triangles)
-        circumradii[k] = _circumradius_2d(
-            Float64(x[i]), Float64(y[i]),
-            Float64(x[j]), Float64(y[j]),
-            Float64(x[l]), Float64(y[l]),
-        )
-    end
-
-    # --- Alpha radius from shrink factor ---
-    # Quantile mapping: shrink=0 → R_max (all triangles) → convex hull.
-    #                   shrink=1 → R_min (smallest triangle) → tightest boundary.
-    # We sort and index: q_idx = ceil((1−shrink)·m), clamped to [1, m].
-    R_sorted = sort(circumradii)
-    q_idx    = clamp(ceil(Int, (1.0 - shrink) * m), 1, m)
-    alpha_radius = R_sorted[q_idx]
-
-    # --- Count how many in-alpha triangles each canonical edge belongs to ---
-    # Boundary edges are those with count == 1.
-    # Hull edges of the Delaunay triangulation appear in only 1 solid triangle,
-    # so they are automatically counted correctly.
-    edge_count = Dict{Tuple{Int,Int}, Int}()
-    sizehint!(edge_count, 3 * m)
-
-    @inbounds for (k, (i, j, l)) in pairs(triangles)
-        circumradii[k] <= alpha_radius || continue
-        # Canonical (min, max) key ensures each edge is counted consistently
-        # regardless of the triangle's vertex winding order.
-        for (a, b) in ((i, j), (j, l), (l, i))
-            e = a < b ? (a, b) : (b, a)
-            edge_count[e] = get(edge_count, e, 0) + 1
-        end
-    end
-
-    # --- Build adjacency list from boundary edges ---
-    adj = Dict{Int, Vector{Int}}()
-    for ((a, b), cnt) in edge_count
-        cnt == 1 || continue
-        push!(get!(Vector{Int}, adj, a), b)
-        push!(get!(Vector{Int}, adj, b), a)
-    end
-
-    isempty(adj) && return collect(DelaunayTriangulation.get_convex_hull_vertices(tri))
-
-    # --- Trace all boundary loops; keep the largest ---
-    loops = _trace_boundary_loops(adj)
-    isempty(loops) && return collect(DelaunayTriangulation.get_convex_hull_vertices(tri))
-
-    # "Largest" by number of unique boundary vertices (length − 1 because the
-    # first vertex is repeated at the end to close the polygon).
-    best = loops[1]
-    for loop in loops
-        length(loop) > length(best) && (best = loop)
-    end
-
-    # --- Enforce counter-clockwise orientation ---
-    # Positive signed area ⇒ CCW; negative ⇒ CW.
-    if _signed_area_polygon(x, y, best) < 0.0 && length(best) > 2
-        # Reverse the interior (keep first == last): [v1, vk, ..., v2, v1]
-        best = [best[1]; reverse(best[2:end-1]); best[end]]
-    end
-
-    return best
+    alpha = radii[lo - 1 + max(1, ceil(Int, (1 - shrink) * (m - lo + 1)))]
+    rings = EdgeClassify._trace_boundary_loops(piece(alpha), points)
+    outer = argmax(ring -> _shoelace(points[ring]), rings)
+    return closed(circshift(outer, 1 - argmin(points[outer])))
 end
 
-# ---------------------------------------------------------------------------
-# BoundaryClustersConfig and ClusterBoundaryInfo
-# ---------------------------------------------------------------------------
-
 """
-    BoundaryClustersConfig(; shrink=0.5, per_dataset=false)
+    BoundaryClustersConfig(; shrink = 0.5, per_dataset = true)
 
 Configuration for [`boundary_clusters`](@ref).
 
 # Fields
-- `shrink::Float64 = 0.5`: shrink factor passed to [`boundary_cluster`](@ref)
-  for every cluster.  `0` gives a convex-hull boundary; `1` gives the tightest
-  alpha-shape boundary.
-- `per_dataset::Bool = false`: when `true`, cluster ids in `smld_out` are
-  interpreted as dataset-local (i.e., `(dataset, id)` is the unique cluster
-  key).  Set to the same value used in the original `cluster()` call.
-
-# Example
-```julia
-cfg_clust = DBSCANConfig(eps_nm = 50.0, min_points = 5)
-(smld_out, _)   = cluster(smld, cfg_clust)
-
-cfg_bnd = BoundaryClustersConfig(shrink = 0.5, per_dataset = false)
-(_, binfo) = boundary_clusters(smld_out, cfg_bnd)
-# binfo.boundaries_x[j], binfo.boundaries_y[j] are the coordinates of
-# the boundary polygon for cluster binfo.cluster_keys[j].
-```
-
-See also: [`boundary_clusters`](@ref), [`boundary_cluster`](@ref),
-[`ClusterBoundaryInfo`](@ref).
+- `shrink::Float64 = 0.5`: how closely the outlines follow the points; see
+  [`boundary_cluster`](@ref).
+- `per_dataset::Bool = true`: whether cluster ids restart in each dataset, so that
+  `(dataset, id)` names a cluster. Use the value the `cluster` call had (its default is
+  also `true`): with `false`, clusters of different datasets that share an id are outlined
+  as one, and with `true`, a cluster found across pooled datasets is split.
 """
-Base.@kwdef struct BoundaryClustersConfig
+Base.@kwdef struct BoundaryClustersConfig <: SMLMData.AbstractSMLMConfig
     shrink::Float64 = 0.5
-    per_dataset::Bool = false
+    per_dataset::Bool = true
 end
 
 """
     ClusterBoundaryInfo
 
-Result returned as the second element of [`boundary_clusters`](@ref).
+Second return value of [`boundary_clusters`](@ref).
 
 # Fields
-- `n_clusters::Int`: number of clusters for which a boundary was computed.
-- `cluster_keys::Vector{Tuple{Int,Int}}`: sorted `(dataset, cluster_id)` key
-  for each entry.  When `per_dataset = false` the `dataset` value reflects the
-  emitter's actual `.dataset` field, which may be constant or irrelevant for
-  indexing.  Use `findfirst(==(key), binfo.cluster_keys)` to locate a specific
-  cluster.
-- `boundaries_x::Vector{Vector{Float64}}`: x-coordinates (μm) of the boundary
-  polygon for each cluster, in the same order as `cluster_keys`.  The polygon
-  is closed (`boundaries_x[j][1] == boundaries_x[j][end]`) and CCW.
-- `boundaries_y::Vector{Vector{Float64}}`: corresponding y-coordinates (μm).
-- `shrink::Float64`: the shrink factor used.
+- `n_clusters::Int`: number of clusters.
+- `cluster_keys::Vector{Tuple{Int,Int}}`: sorted `(dataset, id)` of each cluster; the
+  first entry is 1 for every cluster when `per_dataset = false`.
+- `boundaries_x`, `boundaries_y::Vector{Vector{Float64}}`: the outline of each cluster (µm),
+  closed and counterclockwise, in the order of `cluster_keys`. Fewer than 4 entries mean
+  that the cluster has no outline: its points lie on one line or in one place.
+- `shrink::Float64`, `per_dataset::Bool`: the settings used.
 - `elapsed_s::Float64`: wall-clock time in seconds.
 
-# Accessing a cluster's boundary
 ```julia
-# By sorted position (1-indexed):
-j = 3
-plot(binfo.boundaries_x[j], binfo.boundaries_y[j])
-
-# By (dataset, cluster_id) key:
-j = findfirst(==(( 1, 2)), binfo.cluster_keys)
-plot(binfo.boundaries_x[j], binfo.boundaries_y[j])
+j = findfirst(==((1, 2)), binfo.cluster_keys)      # cluster 2 of dataset 1
+lines(binfo.boundaries_x[j], binfo.boundaries_y[j])
 ```
-
-See also: [`boundary_clusters`](@ref), [`BoundaryClustersConfig`](@ref).
 """
-struct ClusterBoundaryInfo
+struct ClusterBoundaryInfo <: SMLMData.AbstractSMLMInfo
     n_clusters::Int
     cluster_keys::Vector{Tuple{Int,Int}}
     boundaries_x::Vector{Vector{Float64}}
     boundaries_y::Vector{Vector{Float64}}
     shrink::Float64
+    per_dataset::Bool
     elapsed_s::Float64
 end
 
@@ -366,115 +184,47 @@ function Base.show(io::IO, info::ClusterBoundaryInfo)
           round(info.elapsed_s * 1e3, digits = 1), " ms)")
 end
 
-# ---------------------------------------------------------------------------
-# boundary_clusters: public high-level API
-# ---------------------------------------------------------------------------
+# The emitters of each cluster, by its key (noise left out).
+function _group_emitter_indices(emitters, per_dataset::Bool)
+    groups = Dict{Tuple{Int,Int},Vector{Int}}()
+    for (i, e) in pairs(emitters)
+        e.id == 0 && continue
+        push!(get!(Vector{Int}, groups, (per_dataset ? e.dataset : 1, e.id)), i)
+    end
+    return groups
+end
 
 """
-    boundary_clusters(smld_out, cfg::BoundaryClustersConfig)
-        -> (smld_out, ClusterBoundaryInfo)
+    boundary_clusters(smld, cfg::BoundaryClustersConfig) -> (smld, ClusterBoundaryInfo)
 
-Compute the boundary polygon for every cluster in a labeled SMLD, using the
-alpha-shape algorithm in [`boundary_cluster`](@ref).
+Outline every cluster of a labeled SMLD with [`boundary_cluster`](@ref).
 
-# Arguments
-- `smld_out`: a `BasicSMLD` whose emitters carry cluster labels in their
-  `.id` field (`0` = noise, `1..K` = cluster).  Typically the first return
-  value of [`cluster`](@ref).
-- `cfg`: a [`BoundaryClustersConfig`](@ref) specifying the shrink factor and
-  whether cluster ids are dataset-local.
-
-# Returns
-A tuple `(smld_out, info)` where:
-- `smld_out` is the **same reference** as the input — this function is
-  read-only and does not copy or modify the SMLD (analogous to
-  `cluster_statistics`).
-- `info` is a [`ClusterBoundaryInfo`](@ref) with per-cluster boundary
-  polygons in microns.
-
-# Per-dataset semantics
-When `cfg.per_dataset = true`, the unique cluster identifier is the pair
-`(emitter.dataset, emitter.id)`.  Set this to match the value used in the
-original `cluster()` call so that clusters are not accidentally merged across
-datasets.
+`smld` carries the labels in `emitter.id` (`0` = noise), as [`cluster`](@ref) returns it. It
+is not changed, and the same object is returned, as from [`cluster_statistics`](@ref).
+Outlines are in x and y; z is not used.
 
 # Example
 ```julia
-(smld_out, _)   = cluster(smld, DBSCANConfig(eps_nm = 50.0, min_points = 10))
-cfg_bnd         = BoundaryClustersConfig(shrink = 0.5)
-(_, binfo)      = boundary_clusters(smld_out, cfg_bnd)
-
-for j in 1:binfo.n_clusters
-    println("Cluster \$(binfo.cluster_keys[j]): \$(length(binfo.boundaries_x[j])-1) boundary points")
-end
+(smld_out, _) = cluster(smld, DBSCANConfig(eps_nm = 50.0, min_points = 10))
+(_, binfo) = boundary_clusters(smld_out, BoundaryClustersConfig(shrink = 0.5))
 ```
 
-See also: [`BoundaryClustersConfig`](@ref), [`ClusterBoundaryInfo`](@ref),
-[`boundary_cluster`](@ref).
+See also: [`boundary_statistics`](@ref), [`plot_clusters`](@ref).
 """
-function boundary_clusters(smld_out::SMLMData.BasicSMLD,
-                            cfg::BoundaryClustersConfig)
+function boundary_clusters(smld::SMLMData.BasicSMLD, cfg::BoundaryClustersConfig)
     t0 = time_ns()
-
-    0.0 <= cfg.shrink <= 1.0 ||
-        throw(ArgumentError(
-            "BoundaryClustersConfig.shrink must be in [0, 1] (got $(cfg.shrink))."))
-
-    emitters = smld_out.emitters
-
-    # --- Group emitter indices by (dataset, cluster_id), skip noise (id == 0) ---
-    # When per_dataset=false we still use the emitter's actual .dataset value as
-    # the key's first component; cluster ids are then globally unique across
-    # datasets (as assigned by cluster()), so no merging occurs.
-    groups = Dict{Tuple{Int,Int}, Vector{Int}}()
-    @inbounds for (i, e) in pairs(emitters)
-        e.id == 0 && continue
-        key = cfg.per_dataset ? (e.dataset, e.id) : (1, e.id)
-        push!(get!(Vector{Int}, groups, key), i)
+    0 <= cfg.shrink <= 1 || throw(ArgumentError(
+        "BoundaryClustersConfig.shrink must be in [0, 1] (got $(cfg.shrink))."))
+    groups = _group_emitter_indices(smld.emitters, cfg.per_dataset)
+    cluster_keys = sort!(collect(keys(groups)))
+    boundaries_x = Vector{Float64}[]
+    boundaries_y = Vector{Float64}[]
+    for key in cluster_keys
+        members = view(smld.emitters, groups[key])
+        x = Float64[e.x for e in members]; y = Float64[e.y for e in members]
+        ring = boundary_cluster(x, y; shrink = cfg.shrink)
+        push!(boundaries_x, x[ring]); push!(boundaries_y, y[ring])
     end
-
-    # Sort keys for deterministic, human-readable indexing.
-    sorted_keys = sort!(collect(keys(groups)))
-    n_clusters  = length(sorted_keys)
-
-    boundaries_x = Vector{Vector{Float64}}(undef, n_clusters)
-    boundaries_y = Vector{Vector{Float64}}(undef, n_clusters)
-
-    for (j, key) in pairs(sorted_keys)
-        idxs = groups[key]
-        n    = length(idxs)
-
-        # Extract 2D coordinates in μm for this cluster.
-        xc = Vector{Float64}(undef, n)
-        yc = Vector{Float64}(undef, n)
-        @inbounds for (k, i) in pairs(idxs)
-            xc[k] = emitters[i].x
-            yc[k] = emitters[i].y
-        end
-
-        # Compute alpha-shape boundary; get back indices into xc/yc.
-        bnd_idx = boundary_cluster(xc, yc; shrink = cfg.shrink)
-
-        # Map boundary indices to absolute (x, y) coordinates.
-        bx = Vector{Float64}(undef, length(bnd_idx))
-        by = Vector{Float64}(undef, length(bnd_idx))
-        @inbounds for (k, bi) in pairs(bnd_idx)
-            bx[k] = xc[bi]
-            by[k] = yc[bi]
-        end
-
-        boundaries_x[j] = bx
-        boundaries_y[j] = by
-    end
-
-    info = ClusterBoundaryInfo(
-        n_clusters,
-        sorted_keys,
-        boundaries_x,
-        boundaries_y,
-        cfg.shrink,
-        (time_ns() - t0) / 1e9,
-    )
-
-    return smld_out, info
+    return smld, ClusterBoundaryInfo(length(cluster_keys), cluster_keys, boundaries_x, boundaries_y,
+                                     cfg.shrink, cfg.per_dataset, (time_ns() - t0) / 1e9)
 end

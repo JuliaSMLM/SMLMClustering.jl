@@ -29,6 +29,7 @@ makedocs(;
             "Voronoi density" => "methods/voronoi_density.md",
             "Local contrast" => "methods/local_contrast.md",
             "Edge classification" => "methods/edge_classify.md",
+            "Cluster outlines" => "methods/cluster_boundaries.md",
         ],
         "API Reference" => "api.md",
     ],

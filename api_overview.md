@@ -581,3 +581,26 @@ OuterPolygonConfig(alpha_nm=400.0, rho_k_thresh=50.0)
 KdeValleyConfig()                       # defaults
 KdeValleyConfig(sigma_nm=120.0)
 ```
+
+## After labeling — `boundary_clusters`, `boundary_statistics`, `plot_clusters`
+
+**Source:** `src/boundary/`
+**Library:** AdaptivePredicates.jl, NearestNeighbors.jl (EdgeClassify's Delaunay triangulation); `plot_clusters` in `ext/SMLMClusteringFiguresExt` (CairoMakie, SMLMRender)
+
+```julia
+boundary_cluster(x, y; shrink = 0.5) -> Vector{Int}                        # one point set: closed, counterclockwise
+boundary_clusters(smld, cfg::BoundaryClustersConfig) -> (smld, ClusterBoundaryInfo)
+boundary_statistics(smld, binfo; algorithm = :unknown) -> (smld, ClusterBoundaryStatisticsInfo)
+plot_clusters(smld, smld_out, cfg::ClusterPlotConfig) -> Figure
+```
+
+`smld` must carry labels (`emitter.id`, `0` = noise); it is returned unchanged. 2D: z is not used.
+
+| `BoundaryClustersConfig` field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `shrink` | `Float64` | `0.5` | `0` = convex hull, `1` = tightest outline in one piece that holds every point |
+| `per_dataset` | `Bool` | `true` | `(dataset, id)` names a cluster; use the value the `cluster` call had |
+
+- `ClusterBoundaryInfo`: `cluster_keys` (sorted `(dataset, id)`), `boundaries_x`, `boundaries_y` (µm, closed).
+- `ClusterBoundaryStatisticsInfo`: one value per cluster in the order of `cluster_keys`; `NaN` area for points on one line. `boundary_statistics` raises `ArgumentError` when the SMLD's clusters are not those of `binfo`.
+- Voids inside a cluster are not subtracted from its area.
