@@ -23,9 +23,9 @@ end
 function _nn_within(points::Vector{NTuple{2,Float64}})
     n = length(points)
     n < 2 && return Float64[]
-    X = reinterpret(reshape, Float64, points)
-    _, dists = NearestNeighbors.knn(_kdtree(collect(X)), collect(X), 2, true)
-    return Float64[d[2] for d in dists]
+    X = collect(reinterpret(reshape, Float64, points))
+    _, dists = NearestNeighbors.knn(_kdtree(X), X, 2)      # the point itself, at 0, and its neighbor
+    return Float64[maximum(d) for d in dists]
 end
 
 # Shortest distance between two convex rings (closed; one or two places are allowed),
