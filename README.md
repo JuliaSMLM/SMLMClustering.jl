@@ -76,7 +76,7 @@ Good default choice: scales to large datasets, no O(n²) memory, works in 2D and
 Density clustering via Voronoi tessellation, following
 [Levet et al., Nat. Methods 2015](https://doi.org/10.1038/nmeth.3579).
 A localization is "dense" when its Voronoi cell area is smaller than
-`mean_area / density_factor`; dense Delaunay-adjacent points form clusters.
+`mean_area / density_factor`; dense points whose cells share a side form clusters.
 
 ```julia
 cfg = VoronoiConfig(

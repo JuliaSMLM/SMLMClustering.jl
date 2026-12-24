@@ -8,7 +8,7 @@ labeled SMLD and a `ClusterInfo` with `algorithm = :voronoi`.
 ![Voronoi density and SR-Tesseler clusters](../assets/voronoi_density.png)
 
 *Left: per-emitter Voronoi density (bright = dense). Right: dense cells, grouped by
-Delaunay adjacency, form the clusters; sparse points (gray) are noise.*
+shared cell sides, form the clusters; sparse points (gray) are noise.*
 
 ## Concept
 
@@ -16,7 +16,7 @@ Every localization is assigned a Voronoi cell — the region of the plane closer
 that localization than to any other. A small cell means the point sits in a
 crowded neighborhood, so **small cell area is a direct proxy for high local
 density**. A point is called *dense* when its cell area falls below a threshold
-derived from the group mean, and dense points that touch along the Delaunay graph
+derived from the group mean, and dense points whose cells share a side
 are agglomerated into clusters. There is no length scale to calibrate (no `eps`,
 no bandwidth): the only knob is a dimensionless density multiplier, which makes
 the method parameter-light and calibration-free.
@@ -49,10 +49,11 @@ Equivalently, in density terms, $\rho_i > f \cdot \bar{A}^{-1}$ — the local
 density must exceed $f$ times the density corresponding to the mean area. Larger
 $f$ demands a smaller cell (higher density) to qualify, so fewer points pass.
 
-Clusters are then the **connected components of the dense points over the Delaunay
-adjacency graph**: starting from each unlabeled dense point, the search walks to
-Delaunay neighbors that are themselves dense (the ghost neighbor `-1` is filtered),
-flood-filling one component at a time. Each raw component whose size is at least
+Clusters are then the **connected components of the dense points over neighboring
+cells**: starting from each unlabeled dense point, the search walks to dense points
+whose clipped cells share a side with it, one component at a time. Cells that would
+meet only outside the convex hull are not neighbors, so clusters along a straight
+border of the field stay separate (up to 0.4.4 they could merge over micrometers). Each raw component whose size is at least
 `min_points` becomes a cluster; smaller components are relabeled noise (`id = 0`).
 Surviving clusters are renumbered compactly `1..K` within the group.
 
@@ -125,7 +126,7 @@ given `id` only identifies a unique cluster together with its `dataset`.
   localizations before calling `cluster`.
 - **Convex-hull clipping bias.** Cells are clipped to the convex hull of the
   generator set, so generators on the hull get cells smaller than their true
-  infinite-plane area. This can bias the mean-area estimate on very small groups;
+  infinite-plane area, and more of them count as dense than inside the field. This can bias the mean-area estimate on very small groups;
   for SMLM datasets with thousands of localizations the effect is second-order.
 - **Scaling.** Cluster membership is governed by the *relative* density threshold
   `mean_area / density_factor`, not an absolute length, so the result is essentially

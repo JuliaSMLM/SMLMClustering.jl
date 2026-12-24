@@ -125,6 +125,10 @@ and bit-identical whether the graph was freshly built or reused.
   threshold and the minimum cluster size. The config path requires `min_points ≥ 1`;
   the primitive additionally supports `min_points = 0` for pure connected components (no
   noise), which the config wrapper does not expose.
+- **Badly fitted localizations.** The radius grows with the precision itself, so one
+  localization with a fitted precision of 1 µm links everything within `nsigma` µm of it
+  and can join separate clusters. Remove such fits first. A precision that is `NaN` or
+  `Inf` raises `ArgumentError`.
 - **Zero precision.** If every localization has `σ_eff = 0`, no neighborhood can form;
   the config raises `ArgumentError`.
 - **Parallelism.** The neighbor prepass is threaded (start Julia with `-t` / set

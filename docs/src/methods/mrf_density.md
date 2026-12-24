@@ -86,8 +86,9 @@ E(L) = \sum_i U_{i,L_i} \;+\; \lambda \sum_{(i,j)\in\mathcal{G}} \mathbb{1}[L_i 
 ```
 
 i.e. the pairwise term charges `λ` for every graph edge whose endpoints carry
-different labels. The neighbor graph `\mathcal{G}` is the Delaunay
-triangulation (default, reusing the step-1 tessellation) or a symmetrized kNN
+different labels. The neighbor graph `\mathcal{G}` links the points whose Voronoi
+cells, clipped to the convex hull, share a side (default, reusing the step-1
+tessellation), or is a symmetrized kNN
 graph (`graph_kind=:knn`, using `graph_k`). Minimization is by Iterated
 Conditional Modes (ICM): labels initialize to the per-emitter unary argmin,
 then each emitter is repeatedly reassigned to the label minimizing
@@ -125,7 +126,7 @@ scale it lives at.
 | `density_estimator` | `:voronoi` | — | `:voronoi` = `1/cell-area`; `:knn` = `k/(πr_k²)` |
 | `density_k` | `20` | — | `k` for the kNN density estimator (`:knn` only); larger `k` → lower variance, more boundary blur; recommended 10–50 |
 | `smoothness_lambda` | `nothing` | unary-cost units | Potts smoothness weight `λ`; `nothing` → auto-set per group to `max(1e-6, MAD(U_max - U_min))`; must be `> 0` if set |
-| `graph_kind` | `:delaunay` | — | neighbor graph for MRF and CC; `:delaunay` reuses the Voronoi tessellation when `density_estimator = :voronoi` (otherwise it builds one for the graph), `:knn` builds a symmetrized kNN graph |
+| `graph_kind` | `:delaunay` | — | neighbor graph for MRF and CC; `:delaunay` links points whose clipped Voronoi cells share a side and reuses the Voronoi tessellation when `density_estimator = :voronoi` (otherwise it builds one for the graph), `:knn` builds a symmetrized kNN graph |
 | `graph_k` | `8` | — | `k` for the kNN neighbor graph (`graph_kind=:knn` only) |
 | `inference` | `:icm` | — | MRF inference algorithm; only `:icm` supported |
 | `icm_iters` | `50` | passes | max ICM sweeps; stops early when no label changes |

@@ -112,19 +112,19 @@ end
 
 # Build the output SMLD, honoring `remove_unclustered` by dropping emitters
 # with `id == 0`. Camera, frame/dataset counts, and metadata are preserved
-# from the input SMLD.
+# from the input SMLD; the metadata Dict is the output's own.
 function _build_output(smld::SMLMData.BasicSMLD, remove_unclustered::Bool)
     out_emitters = remove_unclustered ?
         [e for e in smld.emitters if e.id != 0] :
         smld.emitters
     SMLMData.BasicSMLD(out_emitters, smld.camera, smld.n_frames,
-                       smld.n_datasets, smld.metadata)
+                       smld.n_datasets, copy(smld.metadata))
 end
 
 # Per-emitter Voronoi cell areas (μm²) for a vector of 2D emitters.
-# Returns `(areas, tri)` where `areas` is a Vector{Float64} of length n in the
-# same order as `emitters`, and `tri` is the underlying DelaunayTriangulation
-# (so callers can reuse it for the Delaunay-adjacency edge set).
+# Returns `(areas, edges)` where `areas` is a Vector{Float64} of length n in the
+# same order as `emitters`, and `edges` holds the pairs whose clipped cells share a
+# side (_voronoi_cell_areas).
 #
 # Behavior:
 # - n < 3: returns `(fill(NaN, n), nothing)` — no tessellation possible.
@@ -161,9 +161,14 @@ end
 _has_coincident(pts) =
     length(unique(p -> (Float64(p[1]) + 0.0, Float64(p[2]) + 0.0), pts)) < length(pts)
 
-# Clipped Voronoi cell areas (μm²) of distinct 2D points, and the Delaunay
-# triangulation they come from (vertex j is pts[j]; its coordinates are shifted and
-# scaled, so only its indices are meant for callers).
+# Clipped Voronoi cell areas (μm²) of distinct 2D points, and the pairs of points whose
+# clipped cells share a side, as sorted edges (i, j), i < j.
+#
+# The pairs are the Delaunay edges without those whose shared side lies outside the
+# convex hull. Along a straight border of the data (the edge of a field of view) the
+# triangulation has long thin triangles that join points micrometers apart; their cells
+# meet only outside the hull, and as neighbors they merged separate clusters. Cells that
+# meet in a single point (points on a grid) share no side.
 #
 # Each cell is computed directly (_clipped_cell_area!): the convex hull cut by the
 # perpendicular bisector toward each Delaunay neighbor. The Delaunay neighbors are
@@ -245,14 +250,24 @@ function _voronoi_cell_areas(pts::AbstractVector)
     # The cells are cut in the same scaled coordinates (scaling by a power of two is
     # exact) and each area is scaled back, so a group of any span in range keeps
     # its digits.
-    hull = _hull_corners([Q[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])
-    a = NTuple{2,Float64}[]; b = NTuple{2,Float64}[]                            # clip buffers
+    hull = [(v, 0) for v in _hull_corners([Q[v] for v in DT.get_convex_hull_vertices(tri)[1:(end - 1)]])]
+    a = _CellSide[]; b = _CellSide[]                                            # clip buffers
     # Areas are scaled back by dividing by s twice, not with ldexp, whose subnormal
     # results are not always correctly rounded; s is Inf for a span below 2^-1023,
     # whose areas round to 0.0 anyway.
     s = 2.0^(-e)
-    areas = [_clipped_cell_area!(a, b, hull, Q, tri, j) / s / s for j in eachindex(Q)]
-    return (areas, tri)
+    areas = Vector{Float64}(undef, length(Q))
+    edges = Tuple{Int,Int}[]
+    for j in eachindex(Q)
+        cell = _clipped_cell!(a, b, hull, Q, tri, j)
+        areas[j] = abs(_shoelace([v[1] for v in cell])) / s / s
+        for (i, (v, k)) in pairs(cell)                 # k: the point across the side from v
+            w = cell[mod1(i + 1, length(cell))][1]
+            # Longer than rounding (the span is 1 to 2), so the pairs do not depend on it.
+            k > 0 && hypot(w[1] - v[1], w[2] - v[2]) > 1e-12 && push!(edges, minmax(j, k))
+        end
+    end
+    return (areas, unique!(sort!(edges)))
 end
 
 # An insertion order for DelaunayTriangulation that starts from a wide triangle: a
@@ -298,32 +313,35 @@ function _exact_shift(v)
     return hi / 2 - lo / 2 < abs(c) / 3 ? c : 0.0
 end
 
-# Area of the Voronoi cell of pts[j] clipped to the convex hull: the hull polygon
-# cut by the bisector toward each Delaunay neighbor of j in `tri`. The hull is only
-# read; the cuts alternate between the two buffers `a` and `b`.
-function _clipped_cell_area!(a::Vector{NTuple{2,Float64}}, b::Vector{NTuple{2,Float64}},
-                             hull::Vector{NTuple{2,Float64}},
-                             pts::Vector{NTuple{2,Float64}}, tri, j::Int)
+# A corner of a cell, and the point whose bisector the side from it to the next corner
+# lies on (0 for a side of the hull).
+const _CellSide = Tuple{NTuple{2,Float64},Int}
+
+# The Voronoi cell of pts[j] clipped to the convex hull: the hull polygon cut by the
+# bisector toward each Delaunay neighbor of j in `tri`. The hull is only read; the cuts
+# alternate between the two buffers `a` and `b`, one of which is returned.
+function _clipped_cell!(a::Vector{_CellSide}, b::Vector{_CellSide}, hull::Vector{_CellSide},
+                        pts::Vector{NTuple{2,Float64}}, tri, j::Int)
     DT = DelaunayTriangulation
     p = pts[j]
     poly = hull
     for k in DT.get_neighbours(tri, j)
         DT.is_ghost_vertex(k) && continue
         out = poly === a ? b : a
-        _clip_to_bisector!(out, poly, p, pts[k])
+        _clip_to_bisector!(out, poly, p, pts[k], k)
         poly = out
-        isempty(poly) && return 0.0
+        isempty(poly) && break
     end
-    return abs(_shoelace(poly))
+    return poly
 end
 
-# Write into `out` the part of the convex polygon `poly` closer to p than to q
+# Write into `out` the part of the convex polygon `poly` closer to p than to q = pts[k]
 # (Sutherland–Hodgman against the perpendicular bisector of p and q). The side test
 # is (v − p)·n − |n|²/2 with n = q − p, which needs no rounded midpoint. A cut point
 # is placed from the edge's endpoint nearer the bisector, so its rounding is set by
 # that short step and not by the edge's length.
-function _clip_to_bisector!(out::Vector{NTuple{2,Float64}}, poly::Vector{NTuple{2,Float64}},
-                            p::NTuple{2,Float64}, q::NTuple{2,Float64})
+function _clip_to_bisector!(out::Vector{_CellSide}, poly::Vector{_CellSide},
+                            p::NTuple{2,Float64}, q::NTuple{2,Float64}, k::Int)
     nx, ny = q[1] - p[1], q[2] - p[2]
     half = (nx * nx + ny * ny) / 2
     side(v) = ((v[1] - p[1]) * nx + (v[2] - p[2]) * ny) - half   # ≤ 0: closer to p
@@ -331,16 +349,17 @@ function _clip_to_bisector!(out::Vector{NTuple{2,Float64}}, poly::Vector{NTuple{
     empty!(out)
     n = length(poly)
     n == 0 && return out
-    f1 = side(poly[1])
-    a, fa = poly[1], f1
+    f1 = side(poly[1][1])
+    (a, ka), fa = poly[1], f1
     for i in 1:n
-        b = poly[i == n ? 1 : i + 1]
+        b, kb = poly[i == n ? 1 : i + 1]
         fb = i == n ? f1 : side(b)
-        fa <= 0 && push!(out, a)
+        fa <= 0 && push!(out, (a, fa == 0 && fb > 0 ? k : ka))
         if (fa < 0 && fb > 0) || (fa > 0 && fb < 0)
-            push!(out, abs(fa) <= abs(fb) ? step(a, b, fa / (fa - fb)) : step(b, a, fb / (fb - fa)))
+            cut = abs(fa) <= abs(fb) ? step(a, b, fa / (fa - fb)) : step(b, a, fb / (fb - fa))
+            push!(out, (cut, fa < 0 ? k : ka))      # leaving p's side, the bisector is the side
         end
-        a, fa = b, fb
+        a, ka, fa = b, kb, fb
     end
     return out
 end
