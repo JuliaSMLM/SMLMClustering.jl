@@ -57,7 +57,7 @@ function _compute_loop_diagnostics(
         @inbounds for vi in 1:nv
             vx, vy = verts[vi]
             (fxmin <= vx <= fxmax && fymin <= vy <= fymax) && (in_fov_count += 1)
-            _, dists = NearestNeighbors.knn(tree, [vx, vy], K, true)
+            _, dists = _knn(tree, [vx, vy], K)
             d = dists[end]
             rhos[vi] = (K - 1) * inv_pi / (d * d)
         end

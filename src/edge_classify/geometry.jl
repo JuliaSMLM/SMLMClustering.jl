@@ -18,7 +18,7 @@ end
 
 function _knn_K_density(X::AbstractMatrix{Float64}, K::Int, tree)
     n = size(X, 2)
-    _, dists = NearestNeighbors.knn(tree, X, K + 1, true)
+    _, dists = _knn(tree, X, K + 1)
     rho = Vector{Float64}(undef, n)
     inv_pi = 1 / π
     @inbounds for i in 1:n
@@ -179,7 +179,7 @@ function _knn_distances(X::Matrix{Float64}, k::Int)
     keff = min(k, n - 1)
     keff < 1 && return zeros(n)
     tree = _kdtree(X)
-    _, dists = NearestNeighbors.knn(tree, X, keff + 1, true)
+    _, dists = _knn(tree, X, keff + 1)
     return Float64[d[end] for d in dists]
 end
 

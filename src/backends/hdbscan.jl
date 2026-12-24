@@ -117,7 +117,7 @@ function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::I
     nbrs = Vector{Vector{Int}}(undef, n)
     nbr_d = Vector{Vector{Float64}}(undef, n)
     Threads.@threads for p in 1:n
-        nbrs[p], nbr_d[p] = NearestNeighbors.knn(tree, view(X, :, p), k + 1, true)
+        nbrs[p], nbr_d[p] = _knn(tree, view(X, :, p), k + 1)
         core[p] = nbr_d[p][min(min_points, n - 1) + 1]
     end
     edge(p, j, d) = (max(core[p], core[j], d), minmax(p, j)...)
@@ -144,7 +144,7 @@ function _mreach_mst(X::AbstractMatrix{Float64}, min_points::Int, knn_graph_k::I
             k_out = 2
             while bound[p] < best[c][1]
                 k_out = min(2k_out, n_out)
-                idxs, dists = NearestNeighbors.knn(tree, view(X, :, p), k_out, true, j -> comp[j] == c)
+                idxs, dists = _knn(j -> comp[j] == c, tree, view(X, :, p), k_out)
                 # Components only grow, so the nearest point outside only recedes.
                 bound[p] = max(bound[p], dists[1])
                 for (j, d) in zip(idxs, dists)

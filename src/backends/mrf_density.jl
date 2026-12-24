@@ -847,7 +847,7 @@ function _knn_density(X::Matrix{Float64}, k::Int)
     end
     tree = _kdtree(X)
     @inbounds for i in 1:n
-        idxs, dists = NearestNeighbors.knn(tree, view(X, :, i), k + 1, true)
+        idxs, dists = _knn(tree, view(X, :, i), k + 1)
         # Distances are sorted ascending and include self (distance 0) as
         # the first entry; the kth NN distance is at index k+1.
         rk = dists[end]
@@ -885,7 +885,7 @@ function _knn_edges(X::Matrix{Float64}, k::Int)
     tree = _kdtree(X)
     edges = Set{Tuple{Int, Int}}()
     @inbounds for i in 1:n
-        idxs, _ = NearestNeighbors.knn(tree, view(X, :, i), k_use + 1, true)
+        idxs, _ = _knn(tree, view(X, :, i), k_use + 1)
         for jj in idxs
             jj == i && continue
             a = min(i, jj)
