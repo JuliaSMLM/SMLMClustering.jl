@@ -197,7 +197,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
                     ref[k] = lo[k] + extent[k] * rand(rng)
                 end
             end
-            _, dists = NearestNeighbors.knn(tree, ref, 1, true)
+            _, dists = _knn(tree, ref, 1)
             u[i] = dists[1]
         end
 
@@ -213,7 +213,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
             pt = @view X[:, j]
             # k=2 because the nearest neighbor of a data point in its own tree
             # is itself (distance 0); we want the second-nearest.
-            _, dists = NearestNeighbors.knn(tree, Vector(pt), 2, true)
+            _, dists = _knn(tree, Vector(pt), 2)
             w[k] = dists[2]
         end
 

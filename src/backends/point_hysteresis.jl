@@ -188,7 +188,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::PointHysteresisConfig;
                 v = pop!(stack)
                 push!(comp, v)
                 local_seed[v] && (has_seed = true)
-                nbrs, _ = NearestNeighbors.knn(tree, view(X, :, v), k_use + 1, true)
+                nbrs, _ = _knn(tree, view(X, :, v), k_use + 1)
                 for w in nbrs
                     w == v && continue
                     if local_support[w] && !visited[w]

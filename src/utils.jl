@@ -63,6 +63,19 @@ end
 # Every KD-tree in the package is built here, from checked coordinates.
 _kdtree(X::AbstractMatrix{Float64}) = NearestNeighbors.KDTree(_check_coords(X))
 
+# Every nearest-neighbor search in the package is made here: the k points of the tree
+# nearest to x (one point, or a matrix with a point per column), nearest first, as indices
+# and distances. With `skip`, points j for which skip(j) is true are left out.
+# NearestNeighbors 0.4 sorts when asked and takes `skip` as an argument; version 1 always
+# sorts and has a FilteredTree instead.
+if pkgversion(NearestNeighbors) < v"1"
+    _knn(tree, x, k) = NearestNeighbors.knn(tree, x, k, true)
+    _knn(skip, tree, x, k) = NearestNeighbors.knn(tree, x, k, true, skip)
+else
+    _knn(tree, x, k) = NearestNeighbors.knn(tree, x, k)
+    _knn(skip, tree, x, k) = NearestNeighbors.knn(NearestNeighbors.FilteredTree(!skip, tree), x, k)
+end
+
 # Symmetric n×n pairwise Euclidean distance matrix from a d×n column-major matrix.
 # Summed from coordinate differences: Distances.pairwise computes |a|² + |b|² − 2a·b,
 # which loses a short distance between points far from zero.

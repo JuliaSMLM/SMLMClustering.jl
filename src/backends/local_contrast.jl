@@ -113,7 +113,7 @@ function _local_contrast_group!(contrast::Vector{Float64},
     fine_local = Vector{Float64}(undef, n)
 
     @threads for j in 1:n
-        _, dists = NearestNeighbors.knn(tree, view(X, :, j), density_k + 1, true)
+        _, dists = _knn(tree, view(X, :, j), density_k + 1)
         rk = dists[end]
         fine_local[j] = rk > 0 ? log(density_k / (π * rk^2)) : NaN
     end
@@ -126,7 +126,7 @@ function _local_contrast_group!(contrast::Vector{Float64},
     bufs = [Vector{Float64}(undef, k_bg) for _ in 1:nbuf]
 
     @threads for j in 1:n
-        nbrs, _ = NearestNeighbors.knn(tree, view(X, :, j), k_bg + 1, true)
+        nbrs, _ = _knn(tree, view(X, :, j), k_bg + 1)
         buf = bufs[threadid()]
         m = 0
         @inbounds for nb in nbrs
