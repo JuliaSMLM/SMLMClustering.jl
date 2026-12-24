@@ -72,8 +72,10 @@ plot_clusters(args...; kwargs...) = error(
 
 # What the figure shows, apart from Makie, so that it can be tested without it.
 
-# The localizations of the image: ids are cluster labels only in smld_out.
-_plotted(smld, smld_out, cfg::ClusterPlotConfig) = cfg.color_by === :id ? smld_out : smld
+# The localizations of the image: ids are cluster labels only in smld_out (which is empty
+# when nothing was clustered and the noise was removed).
+_plotted(smld, smld_out, cfg::ClusterPlotConfig) =
+    cfg.color_by === :id && !isempty(smld_out.emitters) ? smld_out : smld
 
 # Mean position of each cluster (µm).
 function _cluster_centers(smld_out, cfg::ClusterPlotConfig)
