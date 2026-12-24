@@ -1,0 +1,32 @@
+# Settings for boundary_cluster_driver.jl (--params).
+
+per_dataset   = true    # cluster each dataset by itself; [dbscan] and [boundary] share it
+plotting      = true
+pixel_size_nm = 5.0     # rendered pixel size (nm); smaller = finer detail
+
+# Optional ROI filter (μm). Delete this whole table to skip ROI filtering
+# and cluster the full field of view.
+[roi]
+x_min = 0.0
+x_max = 4.0
+y_min = 0.0
+y_max = 4.0
+
+# -> DBSCANConfig(; kw...)
+[dbscan]
+eps_nm             = 25.0  # neighborhood radius in nm (required)
+min_points         = 3     # core-point threshold / min cluster size
+use_3d             = false # include z-coordinate
+remove_unclustered = false
+
+# -> BoundaryClustersConfig(; kw...)
+[boundary]
+shrink = 0.5   # 0 = convex hull, 1 = tightest outline that holds every point
+
+# -> ClusterPlotConfig(; kw...); only used if plotting = true
+[plot]
+colormap       = "tab20"    # distinct colors; "inferno" suits an image not colored by id
+color_by       = "id"       # color each localization by its cluster id
+categorical    = true
+show_centroids = false
+boundary_color = "white"

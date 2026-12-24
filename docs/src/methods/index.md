@@ -25,6 +25,12 @@ Assign a cluster id to every emitter (`0` = noise, `1..K` = clusters).
 | [MRF density-regime](@ref "MRF density-regime") | GMM + Potts MRF on a neighbor graph | 2D only | yes |
 | [Point hysteresis](@ref "Point hysteresis") | seed-and-grow on a kNN graph | 2D + 3D | yes |
 
+### After labeling
+
+[Cluster outlines and statistics](@ref): outline each labeled cluster (`boundary_clusters`),
+measure its area, shape and spacing (`boundary_statistics`), and draw it (`plot_clusters`).
+2D.
+
 ### Spatial statistics — `cluster_statistics`
 
 Read-only summaries; the SMLD is returned untouched.

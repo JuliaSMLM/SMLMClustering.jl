@@ -320,6 +320,20 @@ When `per_dataset = true`, `(dataset, id)` uniquely identifies a cluster across 
 multi-dataset SMLD. Cluster ids are local to each dataset; the same id in different
 datasets refers to different clusters.
 
+## Cluster outlines and statistics
+
+`boundary_clusters` outlines every labeled cluster (an alpha shape that holds all of its
+points, like MATLAB's `boundary`), and `boundary_statistics` gives area, perimeter, shape
+descriptors, densities and distances within and between clusters. `plot_clusters` draws the
+outlines over a rendered image (with `CairoMakie` and `SMLMRender` loaded).
+
+```julia
+(smld_out, info) = cluster(smld, DBSCANConfig(eps_nm = 50.0, min_points = 5))
+(_, binfo) = boundary_clusters(smld_out, BoundaryClustersConfig(shrink = 0.5))
+(_, sinfo) = boundary_statistics(smld_out, binfo; algorithm = info.algorithm)
+sinfo.area, sinfo.equiv_radius, sinfo.min_e2e_dists     # µm², µm, µm
+```
+
 ## Installation
 
 ```julia

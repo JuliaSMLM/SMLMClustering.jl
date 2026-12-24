@@ -141,4 +141,76 @@ function SMLMClustering.plot_edge_report(report::SMLMClustering.EdgeReport;
     return paths
 end
 
+# ---- plot_clusters (SMLMClustering cluster/boundary visualization) ---------
+
+function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
+                                       smld_out :: BasicSMLD,
+                                       cfg      :: ClusterPlotConfig)
+
+    strategy = cfg.render_strategy === nothing ? GaussianRender() : cfg.render_strategy
+
+    # ── 1. Render the Gaussian background image ───────────────────────────────
+    # render() in pixel_size mode derives data bounds from emitter positions
+    # and adds a 5 % margin on each side (SMLMRender default).
+    shown = SMLMClustering._plotted(smld, smld_out, cfg)
+    (bg_img, _) = render(shown, RenderConfig(
+        strategy        = strategy,
+        pixel_size      = cfg.pixel_size_nm,
+        colormap        = cfg.colormap,
+        scalebar        = cfg.scalebar,
+        scalebar_length = cfg.scalebar_length,
+        color_by        = cfg.color_by,
+        categorical     = cfg.categorical,
+    ))
+
+    # ── 2. Physical range of the image ────────────────────────────────────────
+    px = cfg.pixel_size_nm / 1000
+    x_range = SMLMClustering._image_range([e.x for e in shown.emitters], size(bg_img, 2), px)
+    y_range = SMLMClustering._image_range([e.y for e in shown.emitters], size(bg_img, 1), px)
+
+    # ── 3. Assemble the figure ────────────────────────────────────────────────
+    fig = Figure(size = cfg.figure_size)
+    ax  = Axis(fig[1, 1];
+        xlabel    = "x (μm)",
+        ylabel    = "y (μm)",
+        title     = SMLMClustering._cluster_plot_title(smld, smld_out),
+        yreversed = true,   # SMLM y increases downward (camera convention)
+        aspect    = DataAspect(),
+    )
+
+    # Display the rendered image.
+    # bg_img has layout [row, col] = [y_pixel, x_pixel].
+    # CairoMakie's image! expects data[i,j] at (x[i], y[j]), so we transpose
+    # to [col, row] = [x_pixel, y_pixel] before passing.
+    image!(ax, x_range, y_range, permutedims(bg_img, (2, 1)))
+
+    # ── 4. Cluster centroid markers ───────────────────────────────────────────
+    if cfg.show_centroids
+        centers = Point2f.(SMLMClustering._cluster_centers(smld_out, cfg))
+        isempty(centers) || scatter!(ax, centers; marker = :xcross,
+                                     markersize = cfg.centroid_size, color = cfg.centroid_color)
+    end
+
+    # ── 5. Boundary-polygon overlay (optional) ────────────────────────────────
+    if cfg.boundaries !== nothing
+        binfo = cfg.boundaries
+        # Colors cycle over the clusters.
+        palette = cfg.boundary_color !== nothing ? [cfg.boundary_color] :
+                  [:cyan, :yellow, :magenta, :lime, :orange, :red, :blue, :white, :pink, :aqua]
+        # One plot per color, its outlines separated by NaN, instead of one per cluster.
+        for (c, color) in enumerate(palette)
+            path = Point2f[]
+            for j in c:length(palette):binfo.n_clusters
+                append!(path, Point2f.(binfo.boundaries_x[j], binfo.boundaries_y[j]))
+                push!(path, Point2f(NaN, NaN))
+            end
+            isempty(path) || lines!(ax, path; color = color, linewidth = cfg.boundary_linewidth)
+        end
+    end
+
+    # ── 6. Save to file if a path was provided ────────────────────────────────
+    cfg.filename === nothing || save(cfg.filename, fig)
+    return fig
+end
+
 end # module
