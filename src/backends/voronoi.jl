@@ -35,7 +35,7 @@ Configuration for clustering SMLM localizations by the area of their Voronoi cel
 - `:sr_tesseler`, the rule of SR-Tesseler (Levet et al., Nat. Methods 2015): the density is
   the number of points in the cell and all its neighboring cells over their summed area.
   Delaunay triangles whose three corners are dense form a cluster when they share a side.
-  A point where two clusters touch belongs to the larger one.
+  A point where two clusters touch belongs to the larger one, before `min_points` is applied.
 
 The clusters of the two rules differ: evenly spread random points give about a tenth as
 many with `:sr_tesseler`, and clusters along a straight border of the field, micrometers
@@ -109,7 +109,8 @@ function _sr_tesseler_labels(pts, areas::Vector{Float64}, tri, density_factor::F
         cells[i] += 1; total[i] += areas[j]
         cells[j] += 1; total[j] += areas[i]
     end
-    dense = cells ./ total .> density_factor * n / sum(areas)
+    # The 1e-12 covers rounding: where all cells are neighbors, every density is the mean.
+    dense = cells ./ total .> density_factor * n / sum(areas) * (1 + 1e-12)
 
     # Triangles with three dense corners, joined where two of them have a side in common.
     triangles = [t for t in DelaunayTriangulation.each_solid_triangle(tri) if all(v -> dense[v], t)]

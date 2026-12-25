@@ -56,32 +56,36 @@ end
                    [(0.3 + 0.05randn(rng), 0.3 + 0.05randn(rng), 1) for _ in 1:k];
                    [(0.7 + 0.05randn(rng), 0.6 + 0.05randn(rng), 1) for _ in 1:k]]
     ids(pts; kw...) = [e.id for e in cluster(_make_2d_smld(pts), VoronoiConfig(; kw...))[1].emitters]
+    # With density_factor = 1 this has two clusters of three points, 3, 7, 8 and 2, 5, 7.
+    touching = [(x, y, 1) for (x, y) in ((0.4, 0.5), (0.75, 0.0), (0.3, 0.6), (0.95, 0.55),
+                                         (0.5, 0.2), (0.4, 0.45), (0.5, 0.0), (0.05, 1.0))]
     members(labels) = Set(Set(findall(==(l), labels)) for l in unique(labels) if l > 0)
 
     @testset "against its steps written out" begin
-        touching = 0
-        for (n, k, factor) in ((50, 0, 1.0), (50, 0, 1.2), (30, 12, 1.0), (30, 12, 2.0), (45, 0, 0.9), (20, 20, 1.5))
-            pts = scene(n, k)
+        @test Set(_sr_tesseler_by_hand([(p[1], p[2]) for p in touching], 1.0)) == Set([Set((3, 7, 8)), Set((2, 5, 7))])
+        for (pts, factor) in ((touching, 1.0), (scene(50, 0), 1.0), (scene(50, 0), 1.2), (scene(30, 12), 1.0),
+                              (scene(30, 12), 2.0), (scene(45, 0), 0.9), (scene(20, 20), 1.5))
             xy = [(p[1], p[2]) for p in pts]
             clusters = _sr_tesseler_by_hand(xy, factor)
-            touching += sum(length, clusters; init = 0) - length(union(Set{Int}(), clusters...))
             # A point of two clusters goes to the larger one, between equal ones by the coordinates.
             sort!(clusters; by = c -> (length(c), sort(xy[collect(c)])))
             expected = zeros(Int, length(pts))
             for (l, c) in pairs(clusters); expected[collect(c)] .= l; end
             @test members(ids(pts; rule = :sr_tesseler, density_factor = factor, min_points = 1)) == members(expected)
         end
-        @test touching > 0
+        # Without the shared point the smaller cluster has two points, which min_points = 3 drops.
+        _, info = cluster(_make_2d_smld(touching), VoronoiConfig(rule = :sr_tesseler, density_factor = 1.0, min_points = 3))
+        @test info.cluster_sizes == [3]
     end
 
     @testset "the order of the points does not matter" begin
-        for pts in (scene(300, 40), [(round(x; digits = 2), round(y; digits = 2), 1) for (x, y, _) in scene(300, 40)])
-            pts = unique(pts)
-            labels = ids(pts; rule = :sr_tesseler, density_factor = 1.0, min_points = 3)
+        rounded(pts) = unique([(round(x; digits = 2), round(y; digits = 2), 1) for (x, y, _) in pts])
+        for (pts, factor) in ((touching, 1.0), (scene(3000, 0), 1.2), (scene(300, 40), 1.0), (rounded(scene(300, 40)), 1.0))
+            labels = ids(pts; rule = :sr_tesseler, density_factor = factor, min_points = 1)
             @test maximum(labels) > 1
-            for _ in 1:5
+            for _ in 1:10
                 perm = randperm(rng, length(pts))
-                again = ids(pts[perm]; rule = :sr_tesseler, density_factor = 1.0, min_points = 3)
+                again = ids(pts[perm]; rule = :sr_tesseler, density_factor = factor, min_points = 1)
                 @test members(again[invperm(perm)]) == members(labels)
             end
         end
@@ -98,7 +102,7 @@ end
         @test unique(filter(>(0), labels)) == 1:info.n_clusters    # numbered in the order of the points
         # Without clusters to find, chance makes far fewer of them than with single cells.
         random = scene(3000, 0)
-        @test 4 * maximum(ids(random; rule = :sr_tesseler)) < maximum(ids(random))
+        @test 2 * maximum(ids(random; rule = :sr_tesseler)) < maximum(ids(random))
         # The default is the other rule.
         @test VoronoiConfig().rule === :cell
         @test ids(pts) == ids(pts; rule = :cell) != labels

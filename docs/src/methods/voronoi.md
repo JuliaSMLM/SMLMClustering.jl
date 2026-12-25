@@ -75,32 +75,43 @@ the one described above. They differ in two steps:
 
 In both, the density has to exceed `density_factor` times the mean density, the number of
 localizations over the area of their convex hull. A localization at which two clusters of
-triangles touch belongs to the larger one.
+triangles touch belongs to the larger one; the smaller one becomes noise if that leaves it
+fewer than `min_points`.
 
 **What to expect of it.** All numbers are from simulated points, with the defaults for the
 other settings.
 
 - Taking the density over the neighbors evens out the chance differences between single
-  cells, so fewer clusters appear where there are none: 11 against 145 in a field of 20,000
-  evenly spread random points.
-- Clusters of 30 points on a background of 10 to 200 points per µm² were found about equally
-  often with both rules (96 to 100% of them), and 3 to 13% of all points were in a cluster under
-  one rule only. So say which rule was used.
+  cells, so fewer clusters appear where there are none: 14 against 138 in a field of 20,000
+  evenly spread random points (means of 20 fields).
+- Round clusters of 30 points, with a standard deviation of 20 or 50 nm, were found about equally
+  often with both rules on a background of 10 to 200 points per µm² (96 to 100% of them), and 3 to
+  13% of all points were in a cluster under one rule only. So say which rule was used.
+- Weak clusters are found less often: with a standard deviation of 50 nm on 800
+  points per µm², 17% of them against 35%.
 - **Clusters along a straight border of the field are often joined.** The triangulation has
   long thin triangles there, whose corners can lie in two clusters. Of 100 pairs of neighbors
-  1.2 µm apart on the border, 80 to 89 got one label at a background of 0.5 to 10 points per
-  µm², 64 at 50 and 20 at 200; with `rule = :cell` at most 10. Clusters 1 µm inside the border
+  1.2 µm apart on the border, each of 60 points with a standard deviation of 30 nm, 80 to 89 got
+  one label at a background of 0.5 to 10 points per µm², 64 at 50 and 20 at 200; with
+  `rule = :cell` at most 10. Clusters 1 µm inside the border
   were kept apart with both rules, up to 3 pairs of 100 at the two sparsest backgrounds. The
   joining is part of the rule of SR-Tesseler, so it is kept.
 
 **What the SR-Tesseler program does otherwise**, as read in its
 [source code of February 2020](https://github.com/flevet/SR-Tesseler/tree/8ec779c059ab9572a691b0996a3d8f15a3c08e85):
 
-- It cuts the cells at the image, a rectangle from zero to the largest coordinates, and takes
-  the mean density over it, or over regions that the user draws. Where localizations fill the
-  field this is close to the convex hull. We ported these steps from the source and compared:
-  0.05 to 1.9% of the points were in a cluster in one of the two only. With the same cells and
-  the same mean density all clusters were identical. The program itself was not run.
+- It cuts the cells roughly at the image, a rectangle from zero to the largest coordinates, and
+  takes the mean density over it, or over regions that the user draws. Where localizations fill
+  the field from zero on, this is close to the convex hull. We ported these steps from the source
+  and compared: 0.05 to 1.9% of the points were in a cluster in one of the two only. With the same
+  cells and the same mean density all clusters were identical, apart from the localizations at
+  which two touch. The program itself was not run.
+- Where localizations do not fill the image (a cell in its middle, or coordinates that start far
+  from zero), its mean density is lower and it joins much more. In a round cell of evenly spread
+  points, 10 µm wide and centered at (10, 10) µm, the ported steps put 82% of the points in
+  clusters, and `VoronoiConfig` 0.3%.
+- It can look for clusters inside the clusters found this way, which it calls objects, with a
+  second threshold from the mean density inside them. `rule = :sr_tesseler` is the first step only.
 - It keeps clusters of more than its smallest number of localizations, so its setting 5 is
   `min_points = 6` here.
 - By default it also drops clusters whose triangles cover less than a smallest area.
@@ -189,7 +200,7 @@ given `id` only identifies a unique cluster together with its `dataset`.
   points vary, and some small cells touch by chance. With the defaults, about 5% of such
   points end up in clusters of 5 to 16, about one cluster for every 150 points (simulated
   fields of 2000 to 30,000 points). A `density_factor` of 3 left a tenth of them, a `min_points`
-  of 20 none, and `rule = :sr_tesseler` with the defaults less than a tenth. Run a random field of the same size and density to see what the settings give.
+  of 20 none, and `rule = :sr_tesseler` with the defaults about a tenth. Run a random field of the same size and density to see what the settings give.
 - **Localizations around a cell.** The threshold comes from the mean cell area, and a few
   localizations outside a cell have very large ones. In a simulated uniform cell of 4241
   localizations without clusters, 100 stray ones around it made 81% of the cell one
