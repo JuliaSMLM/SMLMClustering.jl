@@ -25,7 +25,7 @@
 import NearestNeighbors
 
 """
-    PointHysteresisConfig(; graph_k=12, min_points=100, use_3d=false,
+    PointHysteresisConfig(; graph_k=20, min_points=100, use_3d=false,
                             per_dataset=false, remove_unclustered=false)
 
 Configuration for point-graph hysteresis seed-and-grow clustering.
@@ -35,7 +35,7 @@ keyword arguments to [`cluster`](@ref), not on the config. The same
 `PointHysteresisConfig` instance is reusable across many SMLDs.
 
 # Fields
-- `graph_k::Int = 12`: two points are linked when each is among the `graph_k` nearest
+- `graph_k::Int = 20`: two points are linked when each is among the `graph_k` nearest
   neighbors of the other.
 - `min_points::Int = 100`: minimum component size for a cluster to be kept.
   Components with `<min_points` members or no seed presence are dropped to
@@ -59,7 +59,7 @@ fine_floor = quantile(filter(isfinite, fine), 0.35)
 seed = isfinite.(contrast) .& isfinite.(fine) .& (contrast .> 0.25) .& (fine .> fine_floor)
 support = isfinite.(contrast) .& isfinite.(fine) .& (contrast .> -0.05) .& (fine .> fine_floor)
 
-cfg = PointHysteresisConfig(graph_k = 12, min_points = 150)
+cfg = PointHysteresisConfig(graph_k = 20, min_points = 150)
 (smld_out, info) = cluster(smld, cfg; seed = seed, support = support)
 ```
 
@@ -68,7 +68,7 @@ See also: [`AbstractClusterConfig`](@ref), [`LocalContrastFeature`](@ref),
 [`ClusterInfo`](@ref).
 """
 Base.@kwdef struct PointHysteresisConfig <: AbstractClusterConfig
-    graph_k::Int = 12
+    graph_k::Int = 20
     min_points::Int = 100
     use_3d::Bool = false
     per_dataset::Bool = false
@@ -95,8 +95,8 @@ Run point-graph hysteresis on `smld` using `cfg`'s knobs and the per-cell
 2. Link two support points when each is among the `graph_k` nearest neighbors of the
    other, and take the connected components.
 3. A component with at least one seed point AND at least `cfg.min_points` members gets a
-   cluster id (local within the per-dataset group, V3), numbered by the first member in
-   the data. Members of the others keep `id = 0` (the "noise" contract from
+   cluster id (local within the per-dataset group, V3), numbered from small to large x.
+   Members of the others keep `id = 0` (the "noise" contract from
    `AbstractClusterConfig` — input ids are zeroed on the deepcopy first, so prior labels
    never leak).
 
@@ -104,11 +104,12 @@ Run point-graph hysteresis on `smld` using `cfg`'s knobs and the per-cell
 - The config is non-mutating: emitters are deep-copied (V9) and ids are
   zeroed on the copy first, so unclustered emitters come out as
   `id = 0` regardless of input id values.
-- The clusters do not depend on the order of the emitters, only their numbers do. (Where
-  several neighbors are exactly equally distant, the order decides which of them count.)
+- The clusters and their numbers do not depend on the order of the emitters.
 - A point on the outskirts of a dense group is often not among the nearest neighbors of
   any member, and stays out. A larger `graph_k` takes in more of them, and joins
   neighboring clusters sooner.
+- Up to 0.4.4 a link in one direction was enough and the default was 12. The rule now
+  makes fewer links; 20 in place of 12 makes up for it.
 
 See also: [`PointHysteresisConfig`](@ref), [`LocalContrastFeature`](@ref).
 """
@@ -156,27 +157,24 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::PointHysteresisConfig;
         n = length(idxs)
         n == 0 && continue
 
-        sub = view(smld.emitters, idxs)
-        X = _coords_matrix(sub, cfg.use_3d)
+        X = _coords_matrix(view(smld.emitters, idxs), cfg.use_3d)
         k_use = min(cfg.graph_k, n - 1)
         if k_use < 1 || n < cfg.min_points
             continue
         end
+        # Take the points by position: the order of the data then does not matter, also where
+        # several neighbors are equally distant.
+        order = sortperm(collect(zip(eachrow(X)..., view(support, idxs), view(seed, idxs))))
+        idxs, X = idxs[order], X[:, order]
         tree = _kdtree(X)
 
-        local_seed = falses(n)
-        local_support = falses(n)
-        @inbounds for (j, i) in pairs(idxs)
-            local_seed[j] = seed[i]
-            local_support[j] = support[i]
-        end
+        local_seed, local_support = seed[idxs], support[idxs]
 
         # Two support points are linked when each is among the graph_k nearest of the other.
         # Links in one direction would make the clusters depend on the order of the data.
-        nearest, _ = _knn(tree, X, k_use + 1)            # each list holds the point itself
-        foreach(sort!, nearest)
-        links = [(v, w) for v in 1:n if local_support[v] for w in nearest[v]
-                 if v < w && local_support[w] && insorted(v, nearest[w])]
+        nearest = [on ? sort!(first(_knn(tree, view(X, :, v), k_use + 1))) : Int[]
+                   for (v, on) in pairs(local_support)]
+        links = [(v, w) for v in 1:n for w in nearest[v] if v < w && insorted(v, nearest[w])]
         component, n_components = _connected_components_bfs(_build_adj(n, links), local_support)
 
         sizes = zeros(Int, n_components)

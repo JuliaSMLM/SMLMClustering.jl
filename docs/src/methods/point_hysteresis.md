@@ -1,7 +1,7 @@
 # Point hysteresis
 
 A `cluster` labeling backend selected by `PointHysteresisConfig`. It performs
-seed-and-grow connected-component labeling on a *k*-nearest-neighbour point
+seed-and-grow connected-component labeling on a *k*-nearest-neighbor point
 graph: high-confidence **seed** points anchor components, the traversal grows
 through lower-confidence **support** points, and any component without a seed —
 or smaller than `min_points` — is dropped to noise. The two confidence levels
@@ -53,8 +53,8 @@ f_i = \log\!\left(\frac{k_d}{\pi\, r_{k_d}^2}\right),
 c_i = f_i - \operatorname{median}_{\,j \in \mathcal{N}_{k_b}(i)} f_j ,
 ```
 
-where $r_{k_d}$ is the distance to emitter $i$'s $k_d$-th neighbour and
-$\mathcal{N}_{k_b}(i)$ is its $k_b$-nearest-neighbour set. The caller turns these
+where $r_{k_d}$ is the distance to emitter $i$'s $k_d$-th neighbor and
+$\mathcal{N}_{k_b}(i)$ is its $k_b$-nearest-neighbor set. The caller turns these
 into the two masks with a strong and a weak threshold, e.g. seeds at high
 contrast and support at a looser contrast, both above a density floor. The
 **seed mask must be a subset of the support mask** (every seed is also a support
@@ -66,7 +66,7 @@ builds a kNN graph over the emitter coordinates and labels the support subgraph:
 1. **Graph.** Build a `KDTree` over the coordinates (2D `(x, y)`, or `(x, y, z)`
    when `use_3d`). For the current group of $n$ points, use degree
    $k = \min(\texttt{graph\_k},\, n-1)$. Two points are linked when **each** is among the
-   $k$ nearest neighbours of the other (self excluded).
+   $k$ nearest neighbors of the other (self excluded).
 
 2. **Components.** Take the connected components of the **support** points: two of them
    are in one component when a chain of links through support points joins them. Points
@@ -79,16 +79,21 @@ builds a kNN graph over the emitter coordinates and labels the support subgraph:
    \text{keep } C \iff \bigl(C \cap S \neq \varnothing\bigr)\ \wedge\ \bigl(\lvert C\rvert \ge \texttt{min\_points}\bigr).
    ```
 
-   Kept components receive a cluster id ($1, 2, \dots$ within the group, by the first member in the data);
+   Kept components receive a cluster id ($1, 2, \dots$ within the group, from small to large $x$);
    everything else — support components with no seed, undersized components, and
    all non-support points — stays at `id = 0` (noise).
 
-The clusters do not depend on the order of the localizations, only their numbers do.
-(Where several neighbours are exactly equally distant, as on a grid, the order decides
-which of them count.) Up to 0.4.4 a link in one direction was enough, and other orders of
-the same data gave other clusters. In simulated fields with 60 rings of 40 blinking
-molecules on a background, 50 rings were found one to one before, and 25% of the clustered
-localizations belonged to no ring; now 48 are found, and 13% belong to no ring.
+Neither the clusters nor their numbers depend on the order of the localizations.
+
+`graph_k` is a balance: a larger value bridges the gaps in thin or patchy clusters, and joins
+clusters that lie close together. In 24 simulated fields with 1440 rings of 40 blinking
+molecules, half of them well apart and half at random places, and with masks as in the
+example below, 623 rings were found one to one with 12, 694 with 20 and 694 with 30: of the rings
+well apart 304, 397 and 458, and of those at random places 319, 297 and 236.
+
+Up to 0.4.4 a link in one direction was enough, and other orders of the same data gave other
+clusters. The present rule makes fewer links, so the default rose from 12 to 20; the old rule
+found 684 of these rings with 12. A `graph_k` you set yourself makes fewer links than before, too.
 
 ## Configuration
 
@@ -98,7 +103,7 @@ fields (the same config instance is meant to be reused across many SMLDs).
 
 | field | default | unit | meaning |
 |---|---|---|---|
-| `graph_k` | `12` | — | two points are linked when each is among the `graph_k` nearest of the other (clamped to `n-1` per group) |
+| `graph_k` | `20` | — | two points are linked when each is among the `graph_k` nearest of the other (clamped to `n-1` per group) |
 | `min_points` | `100` | localizations | minimum component size for a cluster to be kept; smaller components → noise |
 | `use_3d` | `false` | — | build the kNN graph in `(x, y, z)`; requires 3D emitters (e.g. `Emitter3DFit`) |
 | `per_dataset` | `false` | — | cluster within each dataset independently; ids are local, so `(dataset, id)` is unique |
@@ -131,7 +136,7 @@ seed    = isfinite.(contrast) .& isfinite.(fine) .& (contrast .>  0.25) .& (fine
 support = isfinite.(contrast) .& isfinite.(fine) .& (contrast .> -0.05) .& (fine .> fine_floor)
 
 # 3. Seed-and-grow on the kNN graph.
-cfg = PointHysteresisConfig(graph_k = 12, min_points = 150)
+cfg = PointHysteresisConfig(graph_k = 20, min_points = 150)
 (smld_out, info) = cluster(smld, cfg; seed = seed, support = support)
 
 println(info)  # ClusterInfo(.../... clustered, K clusters, algorithm=:point_hysteresis, ... ms)
@@ -182,9 +187,8 @@ groups in iteration order — its index no longer equals a global cluster id.
 - **Group skip.** A group is also skipped when `min(graph_k, n-1) < 1` (i.e.
   `n ≤ 1`), so a degenerate group never forms a cluster.
 - **Points on the outskirts.** A support point beside a dense group is often not among the
-  nearest neighbours of any member, and stays out. A larger `graph_k` takes in more of
-  them, but also joins neighbouring clusters: with 30 in place of 12, 27 of the 60 rings
-  above were found one to one.
+  nearest neighbors of any member, and stays out. A larger `graph_k` takes in more of
+  them.
 - **Mask provenance.** The hysteresis quality is entirely in how `seed` and
   `support` are derived; this backend only enforces `seed ⊆ support` and the
   graph/keep rules. Choosing the feature and the two thresholds is the caller's

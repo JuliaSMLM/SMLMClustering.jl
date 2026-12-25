@@ -281,7 +281,7 @@ point and has at least `min_points` members.
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `graph_k` | `Int` | `12` | two points are linked when each is among the `graph_k` nearest of the other |
+| `graph_k` | `Int` | `20` | two points are linked when each is among the `graph_k` nearest of the other |
 | `min_points` | `Int` | `100` | minimum component size to keep as a cluster |
 | `use_3d` | `Bool` | `false` | 2D or 3D |
 | `per_dataset` | `Bool` | `false` | Per-dataset namespacing |
@@ -293,7 +293,7 @@ point and has at least `min_points` members.
 
 **Constructor:**
 ```julia
-PointHysteresisConfig(graph_k=12, min_points=50)
+PointHysteresisConfig(graph_k=20, min_points=50)
 ```
 
 ---

@@ -82,7 +82,7 @@ fine = info.extras[:log_density_per_emitter]
 fine_floor = quantile(filter(isfinite, fine), 0.35)
 seed = isfinite.(contrast) .& (contrast .> 0.25) .& (fine .> fine_floor)
 support = isfinite.(contrast) .& (contrast .> -0.05) .& (fine .> fine_floor)
-(smld_out, _) = cluster(smld, PointHysteresisConfig(graph_k=12, min_points=150);
+(smld_out, _) = cluster(smld, PointHysteresisConfig(graph_k=20, min_points=150);
                         seed=seed, support=support)
 ```
 
@@ -115,8 +115,9 @@ function _local_contrast_group!(contrast::Vector{Float64},
     @threads for j in 1:n
         _, dists = _knn(tree, view(X, :, j), density_k + 1)
         rk = dists[end]
-        ball = use_3d ? 4 / 3 * π * rk^3 : π * rk^2      # its volume in 3D, its area in 2D
-        fine_local[j] = rk > 0 ? log(density_k / ball) : NaN
+        log_density_j = use_3d ? log(density_k / (4 / 3 * π)) - 3 * log(rk) :      # per volume
+                                 log(density_k / (π * rk^2))                       # per area
+        fine_local[j] = rk > 0 ? log_density_j : NaN
     end
 
     k_bg = min(background_k, n - 1)

@@ -105,7 +105,7 @@ fine     = info.extras[:log_density_per_emitter]   # Vector{Float64}, the fine f
 fine_floor = quantile(filter(isfinite, fine), 0.35)
 seed    = isfinite.(contrast) .& (contrast .> 0.25)  .& (fine .> fine_floor)
 support = isfinite.(contrast) .& (contrast .> -0.05) .& (fine .> fine_floor)
-(smld_out, _) = cluster(smld, PointHysteresisConfig(graph_k=12, min_points=150);
+(smld_out, _) = cluster(smld, PointHysteresisConfig(graph_k=20, min_points=150);
                         seed=seed, support=support)
 ```
 
@@ -139,8 +139,8 @@ side of a density gradient.
 
 - **2D / 3D.** Both are supported via `use_3d`; densities are per area (µm⁻²) in 2D and per
   volume (µm⁻³) in 3D. Up to 0.4.4 the 3D values used the area $\pi r_k^2$, which made
-  every contrast two thirds of the true log density ratio, so thresholds set on 3D data
-  with those versions must be multiplied by 1.5.
+  every contrast two thirds of the true log density ratio: multiply contrast thresholds
+  set on 3D data with those versions by 1.5, and set fixed floors on the log density again.
 - **Too-small groups.** A group with $n \le k_d$ emitters cannot be evaluated; those
   emitters receive `NaN` for both contrast and log-density (avoids a degenerate kNN
   query against a too-small set).

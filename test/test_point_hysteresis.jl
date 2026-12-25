@@ -10,7 +10,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
     @testset "config construction" begin
         cfg = PointHysteresisConfig()
         @test cfg isa AbstractClusterConfig
-        @test cfg.graph_k == 12
+        @test cfg.graph_k == 20
         @test cfg.min_points == 100
         @test cfg.use_3d === false
         @test cfg.per_dataset === false
@@ -264,14 +264,13 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test info2.n_clusters == 1
     end
 
-    # Labels in the order of the data `p`, written back in the first order and numbered by
-    # the first member, so that two equal clusterings give equal vectors.
+    # Labels for the data taken in the order `p`, written back in the first order.
     function _labels(pts, p, cfg)
         on = trues(length(pts))
         out, _ = cluster(_make_2d_smld(pts[p]; n_datasets = 1), cfg; seed = on, support = on)
         l = zeros(Int, length(pts))
         l[p] = [e.id for e in out.emitters]
-        return [c == 0 ? 0 : findfirst(==(c), l) for c in l]
+        return l
     end
 
     @testset "a link needs both points among each other's nearest" begin
@@ -295,11 +294,24 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
             append!(pts, _blob(rng, 4 * rand(rng), 4 * rand(rng), 0.02, rand(rng, 1:30)))
         end
         cfg = PointHysteresisConfig(graph_k = 12, min_points = 40)
-        l = _labels(pts, 1:length(pts), cfg)
-        @test length(unique(l)) > 10
-        for _ in 1:5
-            @test _labels(pts, randperm(rng, length(pts)), cfg) == l
+        # Also with positions on a grid of 10 nm, where many neighbors are equally distant and
+        # many localizations coincide.
+        on_grid = [(round(x; digits = 2), round(y; digits = 2), d) for (x, y, d) in pts]
+        for data in (pts, on_grid)
+            l = _labels(data, 1:length(data), cfg)
+            @test length(unique(l)) > 10
+            for _ in 1:5
+                @test _labels(data, randperm(rng, length(data)), cfg) == l
+            end
         end
+        # Three points in a row, one seed: the middle one is as near to the left as to the right.
+        row = [(0.0, 0.0, 1), (1.0, 0.0, 1), (2.0, 0.0, 1)]
+        in_a_row = map([[1, 2, 3], [3, 2, 1], [2, 3, 1]]) do p
+            out, _ = cluster(_make_2d_smld(row[p]; n_datasets = 1), PointHysteresisConfig(graph_k = 1, min_points = 2);
+                             seed = (p .== 1), support = trues(3))
+            [e.id for e in out.emitters][invperm(p)]
+        end
+        @test allequal(in_a_row)
     end
 
 end  # @testset PointHysteresisConfig backend

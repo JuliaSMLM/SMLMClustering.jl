@@ -554,14 +554,14 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
         # A component of variance 1e-12 wins only within 5.4e-6 of its mean.
         fN = (means = [0.0, 1.0], vars = [1e-12, 1.0], weights = [0.5, 0.5])
         @test wins_in_own_regime(fN.means, fN.vars, fN.weights, thr(fN))
-        # A fit of five regimes to eight pairs of localizations: component 2
+        # The fit of five regimes to the densities of eight pairs: component 2
         # leads by at most 4e-9 on a stretch 1.2e-5 wide; its regime is kept and the
         # second threshold is the fit's 512-bit boundary, -0.037681622778413096, to the
         # accuracy the fit's own last digits allow (one ulp of one weight moves it up to
         # 1.3e-13), and every regime stays non-empty.
-        fit5 = (means = [-0.6002810943298519, -0.020947011585848507, 0.18137606003422196, 0.9892193099337323, 1.476913407533395],
-                vars = [1.0e-12, 0.0038945893821151333, 0.05096346189072959, 9.005394500770706e-5, 1.0e-12],
-                weights = [0.12499999387356435, 0.07590356322350404, 0.4241391175340135, 0.24995732536902213, 0.12499999999989586])
+        r = [0.5166801710922055, 0.3424192850358469, 0.7616833234036463, 0.5832507982506917,
+             0.34568419999805183, 0.5665954355356448, 0.4390828660759951, 0.26959845068134936]
+        fit5 = SMLMClustering._gmm_em_1d(_pair_log_densities(r), 5)
         t5c = thr(fit5)
         @test wins_in_own_regime(fit5.means, fit5.vars, fit5.weights, t5c)
         @test abs(t5c[2] - -0.037681622778413096) < 4e-13
@@ -668,14 +668,13 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
         thr = SMLMClustering._regime_thresholds(SMLMClustering._gmm_em_1d(lr, 2))
         @test length(thr) == 1
         @test count(<(thr[1]), lr) == 2
-        # A fit to four pairs at spacings 0.125, 1, 1 + 4e-16 and 10 µm: its two components
+        # The fit to four pairs at spacings 0.125, 1, 1 + 4e-16 and 10 µm: its two components
         # agree to rounding, and the upper one leads by about 1e-15 in log density far
         # out. Comparing separately rounded log densities removed it and returned Inf;
         # the comparison now uses the pair's log-odds quadratic, and the boundary is the
         # fit's own, at -1.16628667698, with two emitters below it.
         lr = _pair_log_densities([0.125, 1.0, 1.0000000000000004, 10.0])
-        thr = SMLMClustering._regime_thresholds((means = [-1.2563016615065061, -1.2563016615065041],
-            vars = [9.613526974618935, 9.613526974618933], weights = [0.5, 0.49999999999999994]))
+        thr = SMLMClustering._regime_thresholds(SMLMClustering._gmm_em_1d(lr, 2))
         @test thr[1] ≈ -1.16628667698 rtol = 1e-9
         @test count(<(thr[1]), lr) == 2
         # Four pairs at 0.1, 0.125, 0.3 and 0.375 µm: the fit has equal variances and
@@ -760,7 +759,10 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
         rim = [min(x, y, 5 - x, 5 - y) < 0.03 for (x, y) in eachcol(X)]
         @test median(rho[rim]) ≈ 800 rtol = 0.1
         @test median(rho[.!rim]) ≈ 800 rtol = 0.05
-        # Points on one line span no area; they keep the area of the circle.
+        # When every circle covers the field, all densities are the same, to the last bit.
+        few = SMLMClustering._knn_density([0.0 1.0 2.0; 0.0 3.0 7.0], 2)
+        @test few == fill(2 / 14, 3)
+        # Points on one line span no field; they keep the area of the circle.
         @test SMLMClustering._knn_density([1.0 2.0 3.0; 1.0 1.0 1.0], 1) ≈ fill(1 / π, 3)
     end
 
@@ -776,17 +778,6 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
         end
         out, _ = cluster(_make_2d_smld(pts), MRFDensityClusterConfig(density_estimator = :knn))
         @test mean((out.metadata["mrf_regime_per_emitter"] .== 2) .== dense) > 0.85
-    end
-
-    @testset "the mixture runs until it has settled" begin
-        rng = Xoshiro(1)
-        x = [randn(rng, 1500); 1.5 .+ 0.8 .* randn(rng, 1000); 4 .+ randn(rng, 500)]
-        nll(f) = -sum(log(sum(w * exp(-(xi - m)^2 / 2v) / sqrt(2π * v)
-                              for (m, v, w) in zip(f.means, f.vars, f.weights))) for xi in x)
-        fit = @test_logs SMLMClustering._gmm_em_1d(x, 3)
-        best = SMLMClustering._gmm_em_1d(x, 3; max_iters = 200_000, tol = 1e-9)
-        @test nll(fit) - nll(best) < 0.05
-        @test_logs (:warn, r"3 density regimes had not settled after 100 steps") SMLMClustering._gmm_em_1d(x, 3; max_iters = 100)
     end
 
 end

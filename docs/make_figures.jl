@@ -95,7 +95,7 @@ function fig_comparison_grid()
         ("Hierarchical",  () -> cluster(smld, HierarchicalConfig(n_clusters = length(specs), linkage = :ward))),
         ("Voronoi",       () -> cluster(smld, VoronoiConfig(density_factor = 2.0, min_points = 12))),
         ("MRF density",   () -> cluster(smld, MRFDensityClusterConfig(min_points = 12, density_estimator = :knn, density_k = 20))),
-        ("Point hyst.",   () -> cluster(smld, PointHysteresisConfig(graph_k = 12, min_points = 20); seed = seed, support = support)),
+        ("Point hyst.",   () -> cluster(smld, PointHysteresisConfig(min_points = 20); seed = seed, support = support)),
     ]
 
     fig = Figure(size = (1080, 720))
@@ -375,7 +375,7 @@ function fig_point_hysteresis()
     floor_f = quantile(filter(isfinite, fn), 0.3)
     seed = isfinite.(ct) .& isfinite.(fn) .& (ct .> 0.6) .& (fn .> floor_f)
     support = isfinite.(ct) .& (ct .> 0.0)
-    out, info = cluster(smld, PointHysteresisConfig(graph_k = 12, min_points = 20);
+    out, info = cluster(smld, PointHysteresisConfig(min_points = 20);
                         seed = seed, support = support)
     gray = RGBAf(0.7, 0.7, 0.7, 0.22)
     fig = Figure(size = (1200, 420))

@@ -21,7 +21,7 @@ per-emitter **density regime** from the local point density, then enforces
 spatial coherence on those regime labels before extracting clusters:
 
 1. **Per-emitter density regimes.** Each emitter's local density (Voronoi
-   `1/area` or kNN `k/(πr_k²)`) is mapped to `log ρ`, and a 1D
+   `1/area` or kNN `k/(πr_k²)`, corrected at the border of the field) is mapped to `log ρ`, and a 1D
    `n_regimes`-component Gaussian mixture is fit over `log ρ`. Components are
    sorted ascending by mean, so regime 1 is the lowest-density (background)
    population and `n_regimes` is the densest.
@@ -59,14 +59,15 @@ over the `density_k` nearest neighbors,
 
 where `A_i` is the area of the circle around `i` through its `k`-th nearest neighbor: `π r_k²`,
 or near the border of the data the part of it inside their bounding box, because the rest is
-empty for want of a field. This reduces noise to `σ_log ≈ 1/√k` and recovers patch-interior
+empty for want of a field. The box is the field only when that is an upright rectangle: along the
+edge of a round cell or of a turned field the density still comes out up to 2 times too low. The kNN estimator reduces noise to `σ_log ≈ 1/√k` and recovers patch-interior
 detection at the cost of some boundary blur. Each density is converted to
 `log ρ_i`; emitters with non-finite or non-positive density are dropped from
 the fit.
 
 **Step 2 — regime assignment.** A 1D `n_regimes`-component Gaussian mixture is
 fit to the valid `log ρ` values by EM (deterministic quantile initialization,
-no randomness) until the log likelihood rises by less than 1e-5 per step, producing weights `w_k`, means `μ_k`, and variances `σ_k²`
+no randomness; at most 100 steps), producing weights `w_k`, means `μ_k`, and variances `σ_k²`
 sorted ascending by mean. The data term is the per-emitter, per-regime unary
 cost
 
@@ -246,7 +247,8 @@ The kNN column was measured before 0.4.5, which corrects the kNN density at the 
 field. Up to 0.4.4 the fit could take the border for a regime: in simulated fields of 5×5 µm with
 five discs 2 times denser than a background of 300 µm⁻², 34% of the localizations got the right
 regime, and 91% do now; at a ratio of 1.5 with twelve discs, 60% and 81%; from a ratio of 3 on,
-the two differ by at most 0.2 percentage points for discs away from the border.
+the two differ by at most 0.2 percentage points for discs away from the border. In a square field
+turned by 45 degrees nothing is gained (25 to 72% at a ratio of 2).
 
 **kNN vs Voronoi-GMM.** The Voronoi default preserves backward compatibility
 and is the right estimator for blob-shaped clusters. For thin elongated
@@ -304,11 +306,12 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   `VoronoiConfig`).
 - **Per-dataset GMM fit.** With `per_dataset=true` each dataset is fit and
   clustered independently; `(dataset, id)` uniquely identifies a cluster.
-- **Three or more regimes.** Their fit can need thousands of steps, where two settle within 100.
-  Up to 0.4.4 it stopped at 100, and in simulated fields of blinking molecules about 30% of the
-  localizations had another regime than with the settled fit (Voronoi densities). A warning says
-  when a fit has not settled after 20,000 steps. For 100,000 simulated values three regimes took
-  11 s instead of 0.9 s, two regimes 0.7 s.
+- **The fit stops after 100 steps,** also when it has not settled. When the regimes differ in
+  density by a factor of 5 or more, more steps change nothing. At lower contrast, with three or
+  more regimes, and for points without clusters it would go on for hundreds of steps or more. More
+  steps do not bring the regimes closer to the truth: in simulated fields with discs 3 times
+  denser than the background and Voronoi densities, 81 to 91% of the localizations got the right
+  regime after 100 steps, and 61 to 64% with the settled fit. With kNN densities the two agreed.
 - **GMM-failure fallback.** If the EM fit collapses (variance collapse,
   all-equal densities, component starvation) the group's valid emitters fall
   back to regime 1 (background) and contribute no clusters.
