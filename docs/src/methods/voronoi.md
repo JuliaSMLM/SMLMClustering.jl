@@ -1,11 +1,14 @@
-# Voronoi (SR-Tesseler)
+# Voronoi
 
-Density clustering of 2D SMLM localizations via Voronoi tessellation, following
-[Levet et al., Nature Methods 2015](https://doi.org/10.1038/nmeth.3579). It is a
-`cluster` labeling backend selected by dispatch on a `VoronoiConfig`, returning a
-labeled SMLD and a `ClusterInfo` with `algorithm = :voronoi`.
+Density clustering of 2D SMLM localizations by the area of their Voronoi cells. The idea
+comes from SR-Tesseler
+([Levet et al., Nature Methods 2015](https://doi.org/10.1038/nmeth.3579)), but the rule is
+another one and gives other clusters: see
+[Difference from SR-Tesseler](@ref "Difference from SR-Tesseler"). It is a `cluster`
+labeling backend selected by dispatch on a `VoronoiConfig`, returning a labeled SMLD and a
+`ClusterInfo` with `algorithm = :voronoi`.
 
-![Voronoi density and SR-Tesseler clusters](../assets/voronoi_density.png)
+![Voronoi density and the clusters of dense cells](../assets/voronoi_density.png)
 
 *Left: per-emitter Voronoi density (bright = dense). Right: dense cells, grouped by
 shared cell sides, form the clusters; sparse points (gray) are noise.*
@@ -56,6 +59,29 @@ meet only outside the convex hull are not neighbors; up to 0.4.4 they were, and 
 along a straight border of the field merged over micrometers. Each raw component whose
 size is at least `min_points` becomes a cluster; smaller components are relabeled noise (`id = 0`).
 Surviving clusters are renumbered compactly `1..K` within the group.
+
+## Difference from SR-Tesseler
+
+Both methods call a localization dense when its density is above a multiple (2 by default
+here) of the mean density, and join dense localizations that are neighbors. They differ in three
+steps (SR-Tesseler as read in its
+[source code of February 2020](https://github.com/flevet/SR-Tesseler/tree/8ec779c059ab9572a691b0996a3d8f15a3c08e85)):
+
+| step | `VoronoiConfig` | SR-Tesseler |
+|---|---|---|
+| density of a localization | one over the area of its own cell | localizations in the cell and all neighboring cells, over their summed area |
+| mean density | localizations over the area of their convex hull | localizations over the area of the image, or of a chosen region |
+| joining | dense cells that share a side | Delaunay triangles that share a side and whose three corners are all dense |
+
+SR-Tesseler also has a smallest area for a cluster, which `VoronoiConfig` does not.
+
+Taking the density over the neighbors evens out the chance differences between single
+cells, so the rule of SR-Tesseler finds fewer clusters where there are none. In simulated
+fields of 20,000 evenly spread random points it gave 11 clusters and `VoronoiConfig` 145
+(both rules run by us on the same cells, with a smallest cluster of 5 points and no smallest
+area; the SR-Tesseler program itself was not run). In simulated fields with clusters of 30
+points on a background of 10 to 800 points per µm², 3 to 13% of all points were in a cluster
+under one rule only. So do not report clusters of `VoronoiConfig` as those of SR-Tesseler.
 
 ## Configuration
 
@@ -153,7 +179,8 @@ given `id` only identifies a unique cluster together with its `dataset`.
 - Levet, F., Hosy, E., Kechkar, A., Butler, C., Beghin, A., Choquet, D. &
   Sibarita, J.-B. "SR-Tesseler: a method to segment and quantify localization-based
   super-resolution microscopy data." *Nature Methods* **12**, 1065–1071 (2015).
-  [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579)
+  [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — the origin of the idea; its rule
+  differs, see above.
 - [DelaunayTriangulation.jl](https://github.com/JuliaGeometry/DelaunayTriangulation.jl)
   — the pure-Julia (2D) Delaunay/Voronoi engine used to build the tessellation and
   adjacency graph.

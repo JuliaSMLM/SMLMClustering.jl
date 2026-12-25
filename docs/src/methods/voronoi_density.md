@@ -3,15 +3,15 @@
 A `cluster_statistics` backend (selected by `VoronoiDensityConfig`) that reports
 each emitter's Voronoi cell area $A_i$ and its local density $\rho_i = 1/A_i$,
 intended as a feature for downstream thresholding (Otsu / GMM on $\log\rho$, a
-fixed cutoff, etc.). This is the **read-only sibling** of the Voronoi
-(SR-Tesseler) labeling backend: `VoronoiConfig` consumes the same per-emitter
+fixed cutoff, etc.). This is the **read-only sibling** of the
+[Voronoi](@ref "Voronoi") labeling backend: `VoronoiConfig` consumes the same per-emitter
 areas to assign clusters, whereas `VoronoiDensityConfig` only **computes the
 density feature** and assigns no cluster labels.
 
 ![Per-emitter Voronoi density](../assets/voronoi_density.png)
 
 *Left: the per-emitter Voronoi density feature this backend computes (bright = dense).
-Right: the same cell areas drive the SR-Tesseler labeling backend.*
+Right: the same cell areas drive the Voronoi labeling backend.*
 
 ## Concept
 
@@ -24,7 +24,7 @@ adapts its own scale to the local point spacing, which is why Voronoi density is
 a robust density feature for the highly heterogeneous point clouds typical of
 SMLM. The usual use is **cell-structure masking**: separating dense membrane /
 structure regions from sparse background by thresholding $\log\rho$ (e.g. Otsu or
-a two-component GMM), as in SR-Tesseler.
+a two-component GMM).
 
 ## How it works
 
@@ -123,7 +123,8 @@ GMM split, or a fixed cutoff — to mask dense structure.
 
 - Levet, F. *et al.* **SR-Tesseler: a method to segment and quantify localization-based
   super-resolution microscopy data.** *Nature Methods* **12**, 1065–1071 (2015).
-  [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — Voronoi-based
-  density estimation and segmentation for SMLM.
+  [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — density
+  from Voronoi cells for SMLM, taken there over a cell and its neighbors; $\rho_i$ here is that of
+  the cell alone.
 - [DelaunayTriangulation.jl](https://github.com/JuliaGeometry/DelaunayTriangulation.jl)
   — the pure-Julia Delaunay/Voronoi engine used to build the tessellation.

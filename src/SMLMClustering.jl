@@ -6,7 +6,7 @@ microscopy (SMLM) data, operating on `SMLMData.BasicSMLD` emitters.
 
 Three verbs, each dispatched on a concrete config type:
 
-- `cluster` — labeling backends (DBSCAN, HDBSCAN, hierarchical, Voronoi/SR-Tesseler,
+- `cluster` — labeling backends (DBSCAN, HDBSCAN, hierarchical, Voronoi,
   MRF density-regime, point-hysteresis) that write a cluster id onto each
   `emitter.id` (`0` = noise, `1..K` = clusters).
 - `cluster_statistics` — read-only spatial statistics (Hopkins clustering tendency,

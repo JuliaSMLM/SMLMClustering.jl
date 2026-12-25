@@ -129,7 +129,7 @@ A quick checklist after a `cluster` run:
 
 ## Large datasets
 
-- [DBSCAN](@ref), [Voronoi (SR-Tesseler)](@ref "Voronoi (SR-Tesseler)") and
+- [DBSCAN](@ref), [Voronoi](@ref "Voronoi") and
   [Point hysteresis](@ref "Point hysteresis") avoid the O(*n*²) distance matrix and
   are the right choice for ≫10,000 localizations per group.
 - [Hierarchical](@ref) builds a dense pairwise distance matrix **per group** —

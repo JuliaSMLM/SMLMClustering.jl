@@ -57,7 +57,7 @@ input's metadata copied, with the published cell mask added under `"edge_cells"`
 ## Backend catalog
 
 **Labeling** (`cluster`): [DBSCAN](@ref), [HDBSCAN](@ref), [Hierarchical](@ref),
-[Voronoi (SR-Tesseler)](@ref "Voronoi (SR-Tesseler)"),
+[Voronoi](@ref "Voronoi"),
 [MRF density-regime](@ref "MRF density-regime"),
 [Point hysteresis](@ref "Point hysteresis").
 

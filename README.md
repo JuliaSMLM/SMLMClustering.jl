@@ -11,7 +11,7 @@ microscopy (SMLM) data.
 Provides three parallel entry points over `SMLMData.BasicSMLD`:
 
 - **`cluster`** — labeling backends (DBSCAN, HDBSCAN, agglomerative hierarchical,
-  Voronoi / SR-Tesseler, MRF density-regime, point-hysteresis) that assign cluster
+  Voronoi, MRF density-regime, point-hysteresis) that assign cluster
   ids to every emitter.
 - **`cluster_statistics`** — read-only spatial-statistic backends (Hopkins
   clustering tendency, Voronoi per-emitter density, local-contrast feature) that
@@ -71,10 +71,12 @@ cfg = DBSCANConfig(
 
 Good default choice: scales to large datasets, no O(n²) memory, works in 2D and 3D.
 
-### Voronoi (SR-Tesseler)
+### Voronoi
 
-Density clustering via Voronoi tessellation, following
-[Levet et al., Nat. Methods 2015](https://doi.org/10.1038/nmeth.3579).
+Density clustering via Voronoi tessellation. The idea is that of SR-Tesseler
+([Levet et al., Nat. Methods 2015](https://doi.org/10.1038/nmeth.3579)); the rule is not:
+SR-Tesseler takes the density over a cell and its neighbors, this backend over the cell
+alone, and the clusters differ.
 A localization is "dense" when its Voronoi cell area is smaller than
 `mean_area / density_factor`; dense points whose cells share a side form clusters.
 

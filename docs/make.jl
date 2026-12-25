@@ -22,7 +22,7 @@ makedocs(;
             "Precision DBSCAN" => "methods/precision_dbscan.md",
             "HDBSCAN" => "methods/hdbscan.md",
             "Hierarchical" => "methods/hierarchical.md",
-            "Voronoi (SR-Tesseler)" => "methods/voronoi.md",
+            "Voronoi" => "methods/voronoi.md",
             "MRF density-regime" => "methods/mrf_density.md",
             "Point hysteresis" => "methods/point_hysteresis.md",
             "Hopkins statistic" => "methods/hopkins.md",
