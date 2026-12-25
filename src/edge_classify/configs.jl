@@ -23,12 +23,10 @@ abstract type AbstractEdgeClassifyConfig <: SMLMData.AbstractSMLMConfig end
 Point-in-region vs the multi-cell alpha-shape mask on the multi-K-density-gated set,
 plus a `membrane_nm` band.
 
-`alpha_knn` should exceed the number of localizations per molecule. When most molecules
-have more, the distance to that neighbor is the localization precision, not the spacing of
-molecules, and the mask can break into specks that hold a small part of the cell, without
-an error. The default, 10 (5 up to 0.4.5), holds the cell up to about 12 per molecule;
-beyond that raise it (25 for about 20 per molecule) or set `alpha_adaptive = false`. A
-higher value also bridges wider bays.
+`alpha_knn` should be at least the number of localizations per molecule: below it the mask
+can break into specks that hold a small part of the cell, without an error. A higher value
+bridges wider bays and gaps, and takes in denser surroundings. The manual page of the edge
+classifier has the numbers.
 """
 Base.@kwdef struct OuterPolygonConfig <: AbstractEdgeClassifyConfig
     alpha_nm::Float64          = 300.0
@@ -53,8 +51,7 @@ end
 
 Adaptive density-valley gate for dSTORM data. Gates on the per-FOV KDE density valley
 (threshold-free, no per-cell tuning), at no more than half the typical density of the cell,
-which is what is left at its edge; the surroundings must be about 3 times less dense than
-the cell. The defaults are tuned for dSTORM membrane data
+which is what is left at its edge. The defaults are tuned for dSTORM membrane data
 — notably `alpha_nm = 600` (vs. the polygon default of 300) — so a bare
 `KdeValleyConfig()` is the intended entry point. `footprint_bin_um` must be finite
 and positive, and the footprint raster (bins of `footprint_bin_um` spanning the
@@ -62,12 +59,10 @@ localizations, clamped to the field of view widened by one field width on each
 side) may have at most 2^26 bins; otherwise `classify_emitters` raises
 `ArgumentError`.
 
-`alpha_knn` should exceed the number of localizations per molecule. When most molecules
-have more, the distance to that neighbor is the localization precision, not the spacing of
-molecules, and the mask can break into specks that hold a small part of the cell, without
-an error. The default, 10 (5 up to 0.4.5), holds the cell up to about 12 per molecule;
-beyond that raise it (25 for about 20 per molecule) or set `alpha_adaptive = false`. A
-higher value also bridges wider bays.
+`alpha_knn` should be at least the number of localizations per molecule: below it the mask
+can break into specks that hold a small part of the cell, without an error. A higher value
+bridges wider bays and gaps, and takes in denser surroundings. The manual page of the edge
+classifier has the numbers.
 """
 Base.@kwdef struct KdeValleyConfig <: AbstractEdgeClassifyConfig
     alpha_nm::Float64          = 600.0

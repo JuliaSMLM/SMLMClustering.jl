@@ -344,7 +344,7 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
             pts = disc(ρ, 0, 3)
             info = classify_emitters(first.(pts), last.(pts), KdeValleyConfig(); fov_um = _FOV)
             rim = [hypot(x - 5, y - 5) > 2.9 for (x, y) in pts]
-            @test mean(in_cell(info)[rim]) > 0.95                # 0.85 and 0.66 up to 0.4.5
+            @test mean(in_cell(info)[rim]) > 0.95                # 0.91 and 0.77 up to 0.4.5
             @test 0.97 < region_area(info.cells) / 9π < 1.0
         end
         # Localizations around it are not taken in: 10 times less dense, and a few.
@@ -355,6 +355,14 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
             @test mean(in_cell(info)[(length(cell) + 1):end][far]) < 0.01
             @test mean(in_cell(info)[1:length(cell)]) > 0.99
         end
+        # Half the peak's density is a limit, not the cutoff: a second cell at 0.4 of it is kept.
+        two = [[(0.5x, 0.5y) for (x, y) in disc(ρ / 4, 0, 4)] for ρ in (1000.0, 400.0)]
+        x = [first.(two[1]); first.(two[2]) .+ 5]; y = [last.(two[1]); last.(two[2])]
+        append!(x, 10 .* rand(rng, 30)); append!(y, 5 .+ 5 .* rand(rng, 30))
+        info = classify_emitters(x, y, KdeValleyConfig(); fov_um = _FOV)
+        n1 = length(two[1])
+        @test length(info.cells) == 2
+        @test mean(in_cell(info)[1:n1]) > 0.95 && mean(in_cell(info)[(n1 + 1):(end - 30)]) > 0.95
         # A cell that fills the field has no rim: all of it is in the cell.
         n = 30_000
         info = classify_emitters(10 .* rand(rng, n), 10 .* rand(rng, n), KdeValleyConfig(); fov_um = _FOV)
@@ -376,7 +384,7 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
             append!(x, 5 + r * cos(t) .+ 0.01 .* randn(rng, 8)); append!(y, 5 + r * sin(t) .+ 0.01 .* randn(rng, 8))
         end
         for cfg in (OuterPolygonConfig(rho_k_thresh = 20.0), KdeValleyConfig())
-            @test mean(in_cell(classify_emitters(x, y, cfg; fov_um = _FOV))) > 0.98      # 0.2 to 0.4 up to 0.4.5
+            @test mean(in_cell(classify_emitters(x, y, cfg; fov_um = _FOV))) > 0.98      # 0.14 up to 0.4.5
         end
         # One localization per molecule: a bay 1.4 µm wide and 3 µm deep stays open.
         bay = [(x, y) for (x, y) in zip(x[1:8:end], y[1:8:end]) if x < 5 || abs(y - 5) > 0.7]
