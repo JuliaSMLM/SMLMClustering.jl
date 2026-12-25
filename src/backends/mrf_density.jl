@@ -70,7 +70,7 @@ For thin elongated structures (width comparable to nearest-neighbor distance,
 e.g. dSTORM fibers narrower than ~100 nm at high density) Voronoi cells span
 the patch boundary and inflate, dragging interior densities toward background
 and producing a false-negative band at patch interiors. The kNN density
-estimator `ρ_k = k / (π · r_k²)` (Loftsgaarden-Quesenberry 1965) integrates
+estimator `ρ_k = k / (π · r_k²)` inside the field (Loftsgaarden-Quesenberry 1965) integrates
 over the k nearest neighbors and reduces noise to σ_log ≈ 1/√k, recovering
 patch-interior detection at the cost of some boundary blur. Default
 `density_estimator=:voronoi` preserves backward compatibility; switch to
@@ -95,7 +95,8 @@ patch-interior detection at the cost of some boundary blur. Default
   intervals of density.
 - `density_estimator::Symbol = :voronoi`: per-emitter density estimator.
   `:voronoi` uses 1/Voronoi-cell-area; `:knn` uses k / (π · r_k²) where
-  `r_k` is the `density_k`-th nearest-neighbor distance.
+  `r_k` is the `density_k`-th nearest-neighbor distance. Near the border of the data,
+  only the part of the circle inside their bounding box counts as area.
 - `density_k::Int = 20`: k for the kNN density estimator when
   `density_estimator=:knn`. Ignored for `:voronoi`. Larger k → lower
   variance, more boundary blur; recommended range 10-50.
@@ -831,8 +832,30 @@ function _unary_from_thresholds(x::Vector{Float64}, thresholds::Vector{Float64},
 end
 
 # ----------------------------------------------------------------------------
-# Per-emitter kNN density estimate: ρ_k = k / (π · r_k²) where r_k is the
-# Euclidean distance to the kth nearest neighbor (excluding self).
+# Area of the part of a disc of radius r around (x, y) that lies in the box, for a point in
+# the box: the disc, less the segments beyond the four sides, plus what two segments share
+# beyond a corner (they were taken off twice). A disc that covers the box has exactly its
+# area, so that points which all see the whole field get equal densities.
+# ----------------------------------------------------------------------------
+function _disc_area_in_box(x::Float64, y::Float64, r::Float64, (x0, x1), (y0, y1))
+    segment(d) = d >= r ? 0.0 : r^2 * acos(d / r) - d * sqrt(r^2 - d^2)
+    function corner(a, b)                       # the part of the disc beyond a and beyond b
+        a^2 + b^2 >= r^2 && return 0.0
+        s = sqrt(r^2 - b^2)
+        F(u) = (u * sqrt(max(r^2 - u^2, 0.0)) + r^2 * asin(min(u / r, 1.0))) / 2
+        return F(s) - F(a) - b * (s - a)
+    end
+    left, right, below, above = x - x0, x1 - x, y - y0, y1 - y
+    hypot(max(left, right), max(below, above)) <= r && return (x1 - x0) * (y1 - y0)
+    return π * r^2 - segment(left) - segment(right) - segment(below) - segment(above) +
+           corner(left, below) + corner(left, above) + corner(right, below) + corner(right, above)
+end
+
+# ----------------------------------------------------------------------------
+# Per-emitter kNN density estimate: ρ_k = k / A, where A is the area of the circle through
+# the kth nearest neighbor (excluding self) inside the bounding box of the data. The part
+# outside is empty because the field ends there; counted in, it makes the density at a
+# border up to 2 times too low (4 at a corner), which a mixture fit takes for a regime.
 # Returns a Vector{Float64} of densities (μm⁻²) of length n in the same order
 # as the input emitters. Returns NaN entries when n ≤ k or the kth NN
 # distance is zero (duplicate point — handled defensively; voronoi guard
@@ -845,6 +868,10 @@ function _knn_density(X::Matrix{Float64}, k::Int)
         fill!(densities, NaN)
         return densities
     end
+    xs, ys = extrema(view(X, 1, :)), extrema(view(X, 2, :))
+    # Points along one axis span no field; they keep the area of the whole circle.
+    width, height = xs[2] - xs[1], ys[2] - ys[1]
+    is_field = min(width, height) > 1e-6 * max(width, height)
     tree = _kdtree(X)
     @inbounds for i in 1:n
         idxs, dists = _knn(tree, view(X, :, i), k + 1)
@@ -852,7 +879,7 @@ function _knn_density(X::Matrix{Float64}, k::Int)
         # the first entry; the kth NN distance is at index k+1.
         rk = dists[end]
         if rk > 0
-            densities[i] = k / (π * rk^2)
+            densities[i] = k / (is_field ? _disc_area_in_box(X[1, i], X[2, i], rk, xs, ys) : π * rk^2)
         else
             densities[i] = NaN
         end

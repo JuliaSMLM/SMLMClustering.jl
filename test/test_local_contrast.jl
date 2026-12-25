@@ -100,4 +100,16 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
               median(filter(isfinite, f_per)) + 0.4
     end
 
+    @testset "3D densities are per volume" begin
+        # On a line, with the distances to the nearest neighbor known.
+        z, r = [0.0, 0.1, 0.3, 0.7], [0.1, 0.1, 0.2, 0.4]
+        em = [Emitter3DFit{Float64}(1.0, 1.0, zi, 1000.0, 10.0, 0.01, 0.01, 0.02, 50.0, 2.0;
+                                    frame = 1, dataset = 1) for zi in z]
+        smld = BasicSMLD(em, IdealCamera(1:64, 1:64, 0.1), 1, 1, Dict{String,Any}())
+        _, info = cluster_statistics(smld, LocalContrastFeature(density_k = 1, background_k = 3, use_3d = true))
+        f = [log(1 / (4 / 3 * π * ri^3)) for ri in r]
+        @test info.extras[:log_density_per_emitter] ≈ f
+        @test info.extras[:contrast_per_emitter] ≈ [f[i] - median(f[[1:(i - 1); (i + 1):4]]) for i in 1:4]
+    end
+
 end  # @testset LocalContrastFeature

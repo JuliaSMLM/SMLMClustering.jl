@@ -281,7 +281,7 @@ plot_edge_report(report; output_dir = dir)       # extension: the figure series
 - `plot_edge_report(report; output_dir, zoom_render = 20, prefix = "edge")` (extension)
   writes the figure series and returns the saved paths: `<prefix>_render.png` (an
   SMLMRender Gaussian super-resolution render at `zoom_render` — ≈ 5 nm/px for a ~100 nm
-  camera — colored by class, the class image), `<prefix>_overlay.png` (a CairoMakie
+  camera, every localization a Gaussian of σ = 5 nm — colored by class, the class image), `<prefix>_overlay.png` (a CairoMakie
   polygon overlay over class-colored localizations, with a color-coded class legend) and
   `<prefix>_fractions.png` (a class-fraction bar).
 - `render_classes(smld, class; ...)` is the underlying per-class renderer;

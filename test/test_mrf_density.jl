@@ -5,6 +5,9 @@ using Random
 using Statistics
 include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
 
+# Log densities of pairs of localizations at the distances `r`, from each one's partner.
+_pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
+
 @testset "MRFDensityCluster backend" begin
 
     @testset "config construction" begin
@@ -551,17 +554,15 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         # A component of variance 1e-12 wins only within 5.4e-6 of its mean.
         fN = (means = [0.0, 1.0], vars = [1e-12, 1.0], weights = [0.5, 0.5])
         @test wins_in_own_regime(fN.means, fN.vars, fN.weights, thr(fN))
-        # The exported calibration at five regimes on eight hand-placed pairs: component 2
+        # The fit of five regimes to the densities of eight pairs: component 2
         # leads by at most 4e-9 on a stretch 1.2e-5 wide; its regime is kept and the
         # second threshold is the fit's 512-bit boundary, -0.037681622778413096, to the
         # accuracy the fit's own last digits allow (one ulp of one weight moves it up to
         # 1.3e-13), and every regime stays non-empty.
         r = [0.5166801710922055, 0.3424192850358469, 0.7616833234036463, 0.5832507982506917,
              0.34568419999805183, 0.5665954355356448, 0.4390828660759951, 0.26959845068134936]
-        smld = _make_2d_smld(vcat([[(0.0, 100.0i, 1), (r[i], 100.0i, 1)] for i in 1:8]...))
-        fit5 = calibrate_regime_gaussians(smld; n_regimes = 5, density_k = 1)
-        t5c = calibrate_regime_thresholds(smld; n_regimes = 5, density_k = 1)
-        @test t5c == thr(fit5)
+        fit5 = SMLMClustering._gmm_em_1d(_pair_log_densities(r), 5)
+        t5c = thr(fit5)
         @test wins_in_own_regime(fit5.means, fit5.vars, fit5.weights, t5c)
         @test abs(t5c[2] - -0.037681622778413096) < 4e-13
         @test all(isfinite, t5c) && all(>(0), diff(t5c))
@@ -660,32 +661,26 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
     end
 
     @testset "calibrate_regime_thresholds: nearly equal densities" begin
-        # Two pairs 0.1 µm and 0.10000001 µm apart: with density_k = 1 the pairs'
-        # log-densities differ by 2e-7, the fit puts its two means almost on top of each
+        # Two pairs 0.1 µm and 0.10000001 µm apart: the pairs' log-densities differ by 2e-7, the fit puts its two means almost on top of each
         # other at a tiny variance, and its boundary must still split the pairs. Before,
         # the boundary came out at 4.0, above all four points.
-        smld = _make_2d_smld([(0.0, 0.0, 1), (0.1, 0.0, 1), (0.0, 2.0, 1), (0.10000001, 2.0, 1)])
-        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
-        lr = SMLMClustering._log_density_values(smld, :knn, 1)
+        lr = _pair_log_densities([0.1, 0.10000001])
+        thr = SMLMClustering._regime_thresholds(SMLMClustering._gmm_em_1d(lr, 2))
         @test length(thr) == 1
         @test count(<(thr[1]), lr) == 2
-        # Four pairs at spacings 0.125, 1, 1 + 4e-16 and 10 µm: the fit's two components
+        # The fit to four pairs at spacings 0.125, 1, 1 + 4e-16 and 10 µm: its two components
         # agree to rounding, and the upper one leads by about 1e-15 in log density far
         # out. Comparing separately rounded log densities removed it and returned Inf;
         # the comparison now uses the pair's log-odds quadratic, and the boundary is the
         # fit's own, at -1.16628667698, with two emitters below it.
-        r = [0.125, 1.0, 1.0000000000000004, 10.0]
-        smld = _make_2d_smld(vcat([[(0.0, 100.0i, 1), (r[i], 100.0i, 1)] for i in 1:4]...))
-        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
-        lr = SMLMClustering._log_density_values(smld, :knn, 1)
+        lr = _pair_log_densities([0.125, 1.0, 1.0000000000000004, 10.0])
+        thr = SMLMClustering._regime_thresholds(SMLMClustering._gmm_em_1d(lr, 2))
         @test thr[1] ≈ -1.16628667698 rtol = 1e-9
         @test count(<(thr[1]), lr) == 2
         # Four pairs at 0.1, 0.125, 0.3 and 0.375 µm: the fit has equal variances and
         # equal weights, so its boundary is exactly the midpoint of its means.
-        r = [0.1, 0.125, 0.3, 0.375]
-        smld = _make_2d_smld(vcat([[(0.0, 10.0i, 1), (r[i], 10.0i, 1)] for i in 1:4]...))
-        fit = calibrate_regime_gaussians(smld; n_regimes = 2, density_k = 1)
-        thr = calibrate_regime_thresholds(smld; n_regimes = 2, density_k = 1)
+        fit = SMLMClustering._gmm_em_1d(_pair_log_densities([0.1, 0.125, 0.3, 0.375]), 2)
+        thr = SMLMClustering._regime_thresholds(fit)
         @test fit.vars[1] == fit.vars[2] && fit.weights[1] == fit.weights[2]
         @test thr[1] == (fit.means[1] + fit.means[2]) / 2
         # Voronoi cells as small as 1e-309 µm²: 1/area overflowed to Inf and left the fit
@@ -739,12 +734,50 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test (@test_logs (:warn, r"regime\(s\) \[2\] of 3") we([1.0, 1.0], 3)) == [2]
         @test (@test_logs (:warn, r"regime\(s\) \[1, 3\] of 3") we([-Inf, Inf], 3)) == [1, 3]
         @test (@test_logs (:warn,) we([-Inf, -Inf], 3)) == [1, 2]
-        # The exported function warns: 30 uniform points fitted with four regimes leave
+        # The exported function warns: 60 uniform points fitted with four regimes leave
         # regime 2 empty (two equal thresholds).
-        rng = Xoshiro(1)
-        smld30 = _make_2d_smld([(rand(rng), rand(rng), 1) for _ in 1:30])
-        thr = @test_logs (:warn, r"regime\(s\) \[2\] of 4") calibrate_regime_thresholds(smld30; n_regimes = 4)
+        rng = Xoshiro(24)
+        smld60 = _make_2d_smld([(rand(rng), rand(rng), 1) for _ in 1:60])
+        thr = @test_logs (:warn, r"regime\(s\) \[2\] of 4") calibrate_regime_thresholds(smld60; n_regimes = 4)
         @test length(thr) == 3 && thr[1] == thr[2] && thr[2] < thr[3]
+    end
+
+    @testset "kNN density counts only the area inside the field" begin
+        area(x, y, r) = SMLMClustering._disc_area_in_box(x, y, r, (0.0, 2.0), (0.0, 1.0))
+        @test area(1.0, 0.5, 0.4) ≈ π * 0.4^2                     # inside
+        @test area(1.0, 0.0, 0.4) ≈ π * 0.4^2 / 2                 # on a side
+        @test area(0.0, 1.0, 0.4) ≈ π * 0.4^2 / 4                 # in a corner
+        @test area(1.0, 0.5, 3.0) ≈ 2.0                           # the whole field
+        # Against a fine grid of points, off a corner that the circle holds, and one it does not.
+        for (x, y, r) in ((0.1, 0.15, 0.3), (0.1, 0.15, 0.17), (0.3, 0.9, 0.95))
+            g = 0.0005:0.001:2
+            @test area(x, y, r) ≈ 1e-6 * count(hypot(u - x, v - y) < r for u in g, v in g if v < 1) rtol = 0.002
+        end
+        rng = Xoshiro(1)
+        X = 5 .* rand(rng, 2, 20_000)                             # 800 per µm²
+        rho = SMLMClustering._knn_density(X, 20)
+        rim = [min(x, y, 5 - x, 5 - y) < 0.03 for (x, y) in eachcol(X)]
+        @test median(rho[rim]) ≈ 800 rtol = 0.1
+        @test median(rho[.!rim]) ≈ 800 rtol = 0.05
+        # When every circle covers the field, all densities are the same, to the last bit.
+        few = SMLMClustering._knn_density([0.0 1.0 2.0; 0.0 3.0 7.0], 2)
+        @test few == fill(2 / 14, 3)
+        # Points on one line span no field; they keep the area of the circle.
+        @test SMLMClustering._knn_density([1.0 2.0 3.0; 1.0 1.0 1.0], 1) ≈ fill(1 / π, 3)
+    end
+
+    @testset "the border of the field is not taken for a regime" begin
+        # Five discs 2 times denser than the background of 300 per µm².
+        rng = Xoshiro(1)
+        discs = [(1.2, 1.2), (3.8, 1.2), (1.2, 3.8), (3.8, 3.8), (2.5, 2.5)]
+        pts = Tuple{Float64,Float64,Int}[]; dense = Bool[]
+        for _ in 1:15_000
+            x, y = 5 * rand(rng), 5 * rand(rng)
+            d = any(hypot(x - a, y - b) < 0.5 for (a, b) in discs)
+            (d || rand(rng, Bool)) && (push!(pts, (x, y, 1)); push!(dense, d))
+        end
+        out, _ = cluster(_make_2d_smld(pts), MRFDensityClusterConfig(density_estimator = :knn))
+        @test mean((out.metadata["mrf_regime_per_emitter"] .== 2) .== dense) > 0.85
     end
 
 end

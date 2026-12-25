@@ -46,7 +46,8 @@ feature stores its natural log:
 f_i = \log\!\left(\frac{k_d}{\pi\, r_{k}^{2}}\right)
 ```
 
-The log keeps the downstream median and threshold comparisons on a comparable scale
+With `use_3d = true` the count is divided by the volume of the ball,
+$f_i = \log\bigl(k_d / (\tfrac{4}{3}\pi r_k^3)\bigr)$. The log keeps the downstream median and threshold comparisons on a comparable scale
 across a cell. If $r_k = 0$ (coincident coordinates), $f_i$ is set to `NaN`.
 
 **2. Local baseline.** For each emitter $i$, take the **median** of $f_j$ over its
@@ -78,7 +79,7 @@ sparser. The value is reported in nats (natural-log scale).
 |---|---|---|---|
 | `density_k` | `200` | count | fine-scale neighbor count $k_d$ for the per-point log-density; sets the spatial scale of the *signal* |
 | `background_k` | `2000` | count | coarse-scale neighbor count $k_b$ for the local baseline; sets the spatial scale of the *baseline*. Must be `> density_k` |
-| `use_3d` | `false` | — | if `true`, build the KDTree over `(x, y, z)` instead of `(x, y)` |
+| `use_3d` | `false` | — | if `true`, use distances in `(x, y, z)` and densities per volume (µm⁻³) |
 | `per_dataset` | `false` | — | if `true`, compute each dataset independently (its own KDTree); per-emitter outputs are stitched back into original emitter order either way |
 
 Validation happens at the `cluster_statistics` call: `background_k > density_k` and
@@ -104,7 +105,7 @@ fine     = info.extras[:log_density_per_emitter]   # Vector{Float64}, the fine f
 fine_floor = quantile(filter(isfinite, fine), 0.35)
 seed    = isfinite.(contrast) .& (contrast .> 0.25)  .& (fine .> fine_floor)
 support = isfinite.(contrast) .& (contrast .> -0.05) .& (fine .> fine_floor)
-(smld_out, _) = cluster(smld, PointHysteresisConfig(graph_k=12, min_points=150);
+(smld_out, _) = cluster(smld, PointHysteresisConfig(graph_k=20, min_points=150);
                         seed=seed, support=support)
 ```
 
@@ -136,12 +137,10 @@ side of a density gradient.
 
 ## Notes & caveats
 
-- **2D / 3D.** Both are supported via `use_3d`. The KDTree and neighbor distances are
-  taken in the chosen dimensionality, but the density normalization is always the 2D
-  disk area $\pi r_k^2$ in $f_i$ — even when `use_3d=true`. In 3D the
-  absolute `log_density_per_emitter` is therefore not a volume density, and differences
-  of it, the contrast included, are two thirds of the true log density ratio: a region 8
-  times denser gives 1.39, not 2.08.
+- **2D / 3D.** Both are supported via `use_3d`; densities are per area (µm⁻²) in 2D and per
+  volume (µm⁻³) in 3D. Up to 0.4.4 the 3D values used the area $\pi r_k^2$, which made
+  every contrast two thirds of the true log density ratio: multiply contrast thresholds
+  set on 3D data with those versions by 1.5, and set fixed floors on the log density again.
 - **Too-small groups.** A group with $n \le k_d$ emitters cannot be evaluated; those
   emitters receive `NaN` for both contrast and log-density (avoids a degenerate kNN
   query against a too-small set).

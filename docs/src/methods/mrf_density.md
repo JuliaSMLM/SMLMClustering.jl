@@ -21,7 +21,7 @@ per-emitter **density regime** from the local point density, then enforces
 spatial coherence on those regime labels before extracting clusters:
 
 1. **Per-emitter density regimes.** Each emitter's local density (Voronoi
-   `1/area` or kNN `k/(πr_k²)`) is mapped to `log ρ`, and a 1D
+   `1/area` or kNN `k/(πr_k²)`, corrected at the border of the field) is mapped to `log ρ`, and a 1D
    `n_regimes`-component Gaussian mixture is fit over `log ρ`. Components are
    sorted ascending by mean, so regime 1 is the lowest-density (background)
    population and `n_regimes` is the densest.
@@ -54,18 +54,20 @@ patch boundary. The kNN estimator (Loftsgaarden & Quesenberry 1965) integrates
 over the `density_k` nearest neighbors,
 
 ```math
-\rho_i = \frac{k}{\pi\, r_{k,i}^2},
+\rho_i = \frac{k}{A_i},
 ```
 
-where `r_{k,i}` is the Euclidean distance from `i` to its `k`-th nearest
-neighbor. This reduces noise to `σ_log ≈ 1/√k` and recovers patch-interior
+where `A_i` is the area of the circle around `i` through its `k`-th nearest neighbor: `π r_k²`,
+or near the border of the data the part of it inside their bounding box, because the rest is
+empty for want of a field. The box is the field only when that is an upright rectangle: along the
+edge of a round cell or of a turned field the density still comes out up to 2 times too low. The kNN estimator reduces noise to `σ_log ≈ 1/√k` and recovers patch-interior
 detection at the cost of some boundary blur. Each density is converted to
 `log ρ_i`; emitters with non-finite or non-positive density are dropped from
 the fit.
 
 **Step 2 — regime assignment.** A 1D `n_regimes`-component Gaussian mixture is
 fit to the valid `log ρ` values by EM (deterministic quantile initialization,
-no randomness), producing weights `w_k`, means `μ_k`, and variances `σ_k²`
+no randomness; at most 100 steps), producing weights `w_k`, means `μ_k`, and variances `σ_k²`
 sorted ascending by mean. The data term is the per-emitter, per-regime unary
 cost
 
@@ -123,7 +125,7 @@ scale it lives at.
 | `n_regimes` | `2` | — | number of density regimes (`≥ 2`); regime 1 is background/noise, `≥ 2` is foreground |
 | `regime_thresholds` | `nothing` | log-density | optional explicit hard-bin thresholds, length `n_regimes - 1`, sorted ascending; bypasses GMM (borderline points cannot be rescued by neighbors) |
 | `regime_gaussians` | `nothing` | log-density | optional calibrated soft emission model `(means, vars, weights)`; bypasses GMM but keeps soft unaries so the Potts prior can still flip borderline points |
-| `density_estimator` | `:voronoi` | — | `:voronoi` = `1/cell-area`; `:knn` = `k/(πr_k²)` |
+| `density_estimator` | `:voronoi` | — | `:voronoi` = `1/cell-area`; `:knn` = `k` over the area of the circle to the `k`-th neighbor |
 | `density_k` | `20` | — | `k` for the kNN density estimator (`:knn` only); larger `k` → lower variance, more boundary blur; recommended 10–50 |
 | `smoothness_lambda` | `nothing` | unary-cost units | Potts smoothness weight `λ`; `nothing` → auto-set per group to `max(1e-6, MAD(U_max - U_min))`; must be `> 0` if set |
 | `graph_kind` | `:delaunay` | — | neighbor graph for MRF and CC; `:delaunay` links points whose clipped Voronoi cells share a side and reuses the Voronoi tessellation when `density_estimator = :voronoi` (otherwise it builds one for the graph), `:knn` builds a symmetrized kNN graph |
@@ -241,6 +243,13 @@ two `log ρ` modes nearly overlap, GMM EM picks a degenerate split, and the
 Potts smoothness term amplifies the majority label across the graph — a
 false-positive saturation collapse (not a graceful recall loss).
 
+The kNN column was measured before 0.4.5, which corrects the kNN density at the border of the
+field. Up to 0.4.4 the fit could take the border for a regime: in simulated fields of 5×5 µm with
+five discs 2 times denser than a background of 300 µm⁻², 34% of the localizations got the right
+regime, and 91% do now; at a ratio of 1.5 with twelve discs, 60% and 81%; from a ratio of 3 on,
+the two differ by at most 0.2 percentage points for discs away from the border. In a square field
+turned by 45 degrees nothing is gained (25 to 72% at a ratio of 2).
+
 **kNN vs Voronoi-GMM.** The Voronoi default preserves backward compatibility
 and is the right estimator for blob-shaped clusters. For thin elongated
 structures (widths comparable to the local nearest-neighbor distance — fibers
@@ -297,6 +306,12 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   `VoronoiConfig`).
 - **Per-dataset GMM fit.** With `per_dataset=true` each dataset is fit and
   clustered independently; `(dataset, id)` uniquely identifies a cluster.
+- **The fit stops after 100 steps,** also when it has not settled. When the regimes differ in
+  density by a factor of 5 or more, more steps change nothing. At lower contrast, with three or
+  more regimes, and for points without clusters it would go on for hundreds of steps or more. More
+  steps do not bring the regimes closer to the truth: in simulated fields with discs 3 times
+  denser than the background and Voronoi densities, 81 to 91% of the localizations got the right
+  regime after 100 steps, and 61 to 64% with the settled fit. With kNN densities the two agreed.
 - **GMM-failure fallback.** If the EM fit collapses (variance collapse,
   all-equal densities, component starvation) the group's valid emitters fall
   back to regime 1 (background) and contribute no clusters.

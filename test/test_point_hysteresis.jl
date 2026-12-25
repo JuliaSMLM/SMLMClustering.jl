@@ -10,7 +10,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
     @testset "config construction" begin
         cfg = PointHysteresisConfig()
         @test cfg isa AbstractClusterConfig
-        @test cfg.graph_k == 12
+        @test cfg.graph_k == 20
         @test cfg.min_points == 100
         @test cfg.use_3d === false
         @test cfg.per_dataset === false
@@ -79,11 +79,8 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
     @testset "min_points filter rejects small components" begin
         rng = Xoshiro(20260502)
         # Two well-separated clusters, sizes 30 and 5, plus noise.
-        # graph_k=29 gives a full-mesh graph on the 30-point cluster so BFS
-        # is guaranteed to reach every support point in it (the asymmetric
-        # k-NN BFS can leave a couple of outlier points unreachable for
-        # tight blobs when k < n-1; this is correct behavior of the
-        # algorithm and matches the dev-script reference).
+        # graph_k=29 links every pair of the 30-point cluster; with a smaller one, points
+        # on its outskirts can stay out.
         pts = Tuple{Float64, Float64, Int}[]
         big_start = length(pts) + 1
         append!(pts, _blob(rng, 1.0, 1.0, 0.005, 30))
@@ -265,6 +262,56 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         _, info2 = cluster(smld2, cfg; seed = s2, support = sup2)
         @test info1.n_clusters == 1
         @test info2.n_clusters == 1
+    end
+
+    # Labels for the data taken in the order `p`, written back in the first order.
+    function _labels(pts, p, cfg)
+        on = trues(length(pts))
+        out, _ = cluster(_make_2d_smld(pts[p]; n_datasets = 1), cfg; seed = on, support = on)
+        l = zeros(Int, length(pts))
+        l[p] = [e.id for e in out.emitters]
+        return l
+    end
+
+    @testset "a link needs both points among each other's nearest" begin
+        # The 12 nearest of the last point are in the group; it is among the nearest of none.
+        rng = Xoshiro(3)
+        pts = [_blob(rng, 1.0, 1.0, 0.005, 40); (1.2, 1.0, 1)]
+        cfg = PointHysteresisConfig(graph_k = 12, min_points = 10)
+        for p in (1:41, 41:-1:1)
+            l = _labels(pts, p, cfg)
+            @test l[41] == 0
+            @test count(>(0), l) >= 38
+        end
+    end
+
+    @testset "clusters do not depend on the order of the localizations" begin
+        # Molecules localized 1 to 30 times: the nearest neighbors of a localization are
+        # often repeats of one molecule, and many links go one way only.
+        rng = Xoshiro(1)
+        pts = Tuple{Float64,Float64,Int}[]
+        for _ in 1:400
+            append!(pts, _blob(rng, 4 * rand(rng), 4 * rand(rng), 0.02, rand(rng, 1:30)))
+        end
+        cfg = PointHysteresisConfig(graph_k = 12, min_points = 40)
+        # Also with positions on a grid of 10 nm, where many neighbors are equally distant and
+        # many localizations coincide.
+        on_grid = [(round(x; digits = 2), round(y; digits = 2), d) for (x, y, d) in pts]
+        for data in (pts, on_grid)
+            l = _labels(data, 1:length(data), cfg)
+            @test length(unique(l)) > 10
+            for _ in 1:5
+                @test _labels(data, randperm(rng, length(data)), cfg) == l
+            end
+        end
+        # Three points in a row, one seed: the middle one is as near to the left as to the right.
+        row = [(0.0, 0.0, 1), (1.0, 0.0, 1), (2.0, 0.0, 1)]
+        in_a_row = map([[1, 2, 3], [3, 2, 1], [2, 3, 1]]) do p
+            out, _ = cluster(_make_2d_smld(row[p]; n_datasets = 1), PointHysteresisConfig(graph_k = 1, min_points = 2);
+                             seed = (p .== 1), support = trues(3))
+            [e.id for e in out.emitters][invperm(p)]
+        end
+        @test allequal(in_a_row)
     end
 
 end  # @testset PointHysteresisConfig backend
