@@ -120,7 +120,8 @@ class — interior / membrane / outside — the class image), `<prefix>_overlay.
 (CairoMakie polygon overlay over class-colored localizations, with a color-coded
 class legend keyed to the overlay's own class colors) and
 `<prefix>_fractions.png` (class-fraction bar). `zoom_render` sets the render
-resolution (e.g. 20 ≈ 5 nm/px for a ~100 nm camera); `zoom_overlay` is reserved for
+resolution (e.g. 20 ≈ 5 nm/px for a ~100 nm camera); every localization is drawn as a
+Gaussian of σ = 5 nm, whatever the camera; `zoom_overlay` is reserved for
 a future render-backed overlay variant. (`render_classes` still supports CircleRender
 via its `strategy` kwarg if a per-emitter QC view is wanted ad hoc.)
 
