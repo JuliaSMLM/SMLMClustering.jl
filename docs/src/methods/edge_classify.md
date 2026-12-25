@@ -73,13 +73,23 @@ only *remove* triangles from the local shape, never add bridges. Setting
 
 !!! warning "Many localizations per molecule"
     `alpha_knn` should exceed the number of localizations per molecule. When most molecules
-    have more, the default 5th-neighbor distance is the localization precision and not the
+    have more, the distance to that neighbor is the localization precision and not the
     spacing of molecules, the triangles between molecules are dropped, and the mask can break
-    into specks: on a simulated cell with exactly 8 localizations per molecule the default
-    keeps 21 to 30 % of the cell's localizations. With a varying number, 11 on average, it
-    keeps 87 to 96 %. No error is raised; an outline much smaller than the cell is the sign.
-    Raise `alpha_knn` (25 keeps over 99 % in both), set `alpha_adaptive = false`, or combine
-    repeated localizations first.
+    into specks, without an error; an outline much smaller than the cell is the sign. The share
+    of a simulated cell of 100 molecules per µm² that is kept, with 10 nm precision:
+
+    | localizations per molecule | `alpha_knn = 5` (default up to 0.4.5) | 10 (default) | 25 |
+    |---|---|---|---|
+    | exactly 8 | 14 to 38 % | 99 to 100 % | 99 to 100 % |
+    | 11 on average | 87 to 96 % | 99 to 100 % | 99 to 100 % |
+    | exactly 12 | 6 to 27 % | 96 to 99 % | 99 to 100 % |
+    | 20 on average | 21 to 33 % | 96 to 99 % | 99 to 100 % |
+    | exactly 20 | 13 to 31 % | 38 to 75 % | 99 to 100 % |
+
+    With more than about 12, raise `alpha_knn`, set `alpha_adaptive = false`, or combine
+    repeated localizations first. A higher value bridges wider bays: with one localization per
+    molecule at 100 per µm², `KdeValleyConfig()` closes bays up to 0.9 µm wide (0.8 µm with 5)
+    and `OuterPolygonConfig` up to 0.6 µm (0.5 µm).
 
 ### Multi-cell mask
 
@@ -123,7 +133,7 @@ Fixed multi-K k-NN density gate → multi-scale alpha-shape mask → point-in-re
 | `core_frac` | 0.10 | — | relative-density gate: drop < frac × median (`0` disables) |
 | `core_radius_nm` | 600 | nm | relative-gate neighborhood radius |
 | `alpha_adaptive` | `true` | — | multi-scale α (local carver ∩ per-cell envelope) |
-| `alpha_knn` | 5 | — | k for the adaptive-α length scale; should exceed the localizations per molecule |
+| `alpha_knn` | 10 | — | k for the adaptive-α length scale; should exceed the localizations per molecule |
 | `alpha_scale` | 2.0 | — | ×local k-NN (carver) and ×cell-median (envelope) |
 | `keep_internal` | `false` | — | keep internal holes (else solid cells) |
 | `min_cell_frac` | 1/3 | — | drop cells < frac × largest (`0` keeps all) |
@@ -165,8 +175,12 @@ anchors on the **cell mode** and finds that mode's **left base**: it smooths the
 plain `argmax`, so a field that is mostly background can latch onto the wrong mode) — and
 walks left down that mode's flank to the first bin whose smoothed count has dropped below
 `valley_floorfrac` (5 %) of the peak height. Converting that bin's log-density back to linear
-gives the threshold ρ_thr (`= 10^leftbase − 1`); localizations with ρ ≥ ρ_thr are kept as
-cell. **This is the core idea:** ρ_thr is read off
+gives the threshold ρ_thr (`= 10^leftbase − 1`), but never more than half the density of the
+mode: at a straight edge half of the circle around a localization is empty, so the density there
+is half the interior's, and when few localizations lie around the cell the left base can sit above
+that and cut the rim off. (Up to 0.4.5 it did: 34 % of the outer 100 nm of a simulated disk at 1000
+localizations per µm² with nothing around it was called outside, 0.5 % now.) Localizations with
+ρ ≥ ρ_thr are kept as cell. **This is the core idea:** ρ_thr is read off
 each field's own density distribution instead of being fixed in advance, so a denser cell or a
 dimmer acquisition shifts the cell mode and its left base tracks it — no per-cell tuning.
 (`OuterPolygonConfig`, by contrast, applies an *absolute* k-NN threshold you must set for your
@@ -190,13 +204,12 @@ the footprint: a point is kept for the mask iff its bin is occupied or enclosed,
 adds back the interior localizations the density gate had dropped. That surviving subset is
 what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then built on.
 
-!!! warning "Dense data without isolated localizations"
-    The histogram spans the lowest to the highest density present. When no localization is
-    isolated (a region inside a cell, a cell that fills the field, or data already filtered
-    for isolated points), the left base can lie above half the mode's density, and the rim
-    of the cell, where the density is about half, is cut off: 64 % of the outer 100 nm of a
-    simulated disk of 5 µm radius at 3000 localizations per µm². Check the outline, or use
-    `OuterPolygonConfig`.
+!!! warning "Surroundings half as dense as the cell"
+    The cutoff is at most half the cell's typical density, so surroundings about as dense as
+    that are taken in. In simulated cells of 1000 localizations per µm² the outline took in
+    80 % of the localizations around the cell when those were 2 times less dense, 10 % at 2.5
+    times and 8 % at 3 times (those within about 0.2 µm of the edge). Use `OuterPolygonConfig`
+    with a cutoff of your own for such data.
 
 The defaults (notably `alpha_nm = 600`, vs. the polygon default of 300) are tuned for dSTORM
 membrane data, so a bare `KdeValleyConfig()` is the intended entry point.
@@ -327,4 +340,4 @@ straddles its edge. Diagnostic only — it does not change `class`. Returns a
   et al., "SR-Tesseler", *Nat. Methods* 12, 1065–1071 (2015),
   [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — density from Voronoi
   cells, cut at a multiple of the mean density; `KdeValleyConfig` cuts a kernel density
-  at a valley of its distribution.
+  at the left base of the cell's peak in its distribution, or at half that peak's density.
