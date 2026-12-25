@@ -27,8 +27,8 @@ Per-emitter local-density-contrast feature.
 1. Build a `KDTree` over the (per-dataset or pooled) emitter coordinates.
 2. For each emitter `i`, compute the kNN log-density
    `f_i = log(density_k / (π · r_k²))` where `r_k` is the distance to the
-   `density_k`-th nearest neighbor (excluding self). The kNN ball area
-   normalization gives a density estimate in coordinate-units⁻²; the log keeps
+   `density_k`-th nearest neighbor (excluding self); with `use_3d = true`,
+   `f_i = log(density_k / (4/3 · π · r_k³))`. This is a density in µm⁻² (µm⁻³ in 3D); the log keeps
    the downstream median/threshold comparisons in a comparable scale across a
    cell.
 3. For each emitter `i`, compute the median of `f_j` over its `background_k`
@@ -44,7 +44,7 @@ Per-emitter local-density-contrast feature.
 - `background_k::Int = 2000`: coarse-scale neighborhood for the local baseline
   (must be > `density_k`). Sets the spatial scale of the *baseline*; should be
   large enough to span the structures you want to detect (typically 1–2 μm).
-- `use_3d::Bool = false`: if `true`, build the KDTree over `(x, y, z)`.
+- `use_3d::Bool = false`: if `true`, use distances in `(x, y, z)` and densities per volume.
 - `per_dataset::Bool = false`: if `true`, compute per dataset independently
   (each dataset gets its own KDTree). Per-emitter outputs stitch back into
   original emitter order in either case.
@@ -115,7 +115,8 @@ function _local_contrast_group!(contrast::Vector{Float64},
     @threads for j in 1:n
         _, dists = _knn(tree, view(X, :, j), density_k + 1)
         rk = dists[end]
-        fine_local[j] = rk > 0 ? log(density_k / (π * rk^2)) : NaN
+        ball = use_3d ? 4 / 3 * π * rk^3 : π * rk^2      # its volume in 3D, its area in 2D
+        fine_local[j] = rk > 0 ? log(density_k / ball) : NaN
     end
 
     k_bg = min(background_k, n - 1)

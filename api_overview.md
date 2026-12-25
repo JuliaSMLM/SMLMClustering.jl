@@ -264,7 +264,7 @@ VoronoiConfig(density_factor=3.0, min_points=10)
 ### `PointHysteresisConfig <: AbstractClusterConfig`
 
 **Source:** `src/backends/point_hysteresis.jl`
-**Algorithm:** seed-and-grow connected components on a directed kNN graph, gated by caller-supplied `seed` / `support` masks (density hysteresis)
+**Algorithm:** connected components of the support points on a kNN graph (linked when each is among the `graph_k` nearest of the other), gated by caller-supplied `seed` / `support` masks (density hysteresis)
 **Library:** NearestNeighbors.jl
 
 Unlike the other labeling backends, `cluster` for `PointHysteresisConfig` takes two
@@ -281,7 +281,7 @@ point and has at least `min_points` members.
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `graph_k` | `Int` | `12` | neighbors per point in the directed kNN growth graph |
+| `graph_k` | `Int` | `12` | two points are linked when each is among the `graph_k` nearest of the other |
 | `min_points` | `Int` | `100` | minimum component size to keep as a cluster |
 | `use_3d` | `Bool` | `false` | 2D or 3D |
 | `per_dataset` | `Bool` | `false` | Per-dataset namespacing |
@@ -485,7 +485,7 @@ VoronoiDensityConfig(per_dataset=false)
 |-------|------|---------|---------|
 | `density_k` | `Int` | `200` | fine-scale neighbor count for the per-point log-density |
 | `background_k` | `Int` | `2000` | coarse-scale neighbor count for the local baseline; must be `> density_k` |
-| `use_3d` | `Bool` | `false` | 2D or 3D (the density normalization uses the 2D disk area regardless) |
+| `use_3d` | `Bool` | `false` | 2D (density per µm²) or 3D (density per µm³) |
 | `per_dataset` | `Bool` | `false` | compute each dataset independently |
 
 **Validation:** `background_k > density_k` and `density_k >= 1` (raises `ArgumentError` otherwise).
