@@ -95,7 +95,8 @@ patch-interior detection at the cost of some boundary blur. Default
   intervals of density.
 - `density_estimator::Symbol = :voronoi`: per-emitter density estimator.
   `:voronoi` uses 1/Voronoi-cell-area; `:knn` uses k / (π · r_k²) where
-  `r_k` is the `density_k`-th nearest-neighbor distance.
+  `r_k` is the `density_k`-th nearest-neighbor distance. Near the border of the data,
+  only the part of the circle inside their bounding box counts as area.
 - `density_k::Int = 20`: k for the kNN density estimator when
   `density_estimator=:knn`. Ignored for `:voronoi`. Larger k → lower
   variance, more boundary blur; recommended range 10-50.
@@ -179,10 +180,11 @@ end
 # ----------------------------------------------------------------------------
 # 1D multi-component Gaussian mixture EM. Returns (means, vars, weights),
 # all sorted ascending by mean. Returns `nothing` if the fit fails (variance
-# collapses, all points identical density, n < n_components, etc.).
+# collapses, all points identical density, n < n_components, etc.). Two components settle
+# within 100 steps, three or more can take thousands.
 # ----------------------------------------------------------------------------
 function _gmm_em_1d(x::Vector{Float64}, k::Int;
-                    max_iters::Int = 100, tol::Float64 = 1e-5,
+                    max_iters::Int = 20_000, tol::Float64 = 1e-5,
                     var_floor::Float64 = 1e-12)
     n = length(x)
     if n < k || n == 0
@@ -210,33 +212,31 @@ function _gmm_em_1d(x::Vector{Float64}, k::Int;
     σ2 = fill(σ2_init, k)
     w = fill(1.0 / k, k)
 
-    log_resp = Matrix{Float64}(undef, n, k)
+    resp = Matrix{Float64}(undef, n, k)      # share of each component in each value
     prev_ll = -Inf
+    settled = false
     for iter in 1:max_iters
-        # E-step: log responsibilities via logsumexp.
-        @inbounds for i in 1:n
-            for j in 1:k
-                lp = log(max(w[j], 1e-300)) - 0.5 * (log(2π * σ2[j]) + (x[i] - μ[j])^2 / σ2[j])
-                log_resp[i, j] = lp
+        # E-step: log densities, then shares relative to the largest one (logsumexp).
+        @inbounds for j in 1:k
+            log_w, log_norm = log(max(w[j], 1e-300)), log(2π * σ2[j])
+            for i in 1:n
+                resp[i, j] = log_w - 0.5 * (log_norm + (x[i] - μ[j])^2 / σ2[j])
             end
         end
-        # logsumexp per row.
         ll = 0.0
         @inbounds for i in 1:n
-            row_max = log_resp[i, 1]
+            row_max = resp[i, 1]
             for j in 2:k
-                if log_resp[i, j] > row_max
-                    row_max = log_resp[i, j]
-                end
+                row_max = max(row_max, resp[i, j])
             end
             s = 0.0
             for j in 1:k
-                s += exp(log_resp[i, j] - row_max)
+                resp[i, j] = exp(resp[i, j] - row_max)
+                s += resp[i, j]
             end
-            lse = row_max + log(s)
-            ll += lse
+            ll += row_max + log(s)
             for j in 1:k
-                log_resp[i, j] -= lse  # now log of normalized responsibility
+                resp[i, j] /= s
             end
         end
         # M-step.
@@ -244,9 +244,8 @@ function _gmm_em_1d(x::Vector{Float64}, k::Int;
             sum_r = 0.0
             sum_rx = 0.0
             for i in 1:n
-                r = exp(log_resp[i, j])
-                sum_r += r
-                sum_rx += r * x[i]
+                sum_r += resp[i, j]
+                sum_rx += resp[i, j] * x[i]
             end
             if sum_r < 1e-12
                 # Component starved — bail to caller, who will fall back.
@@ -255,20 +254,18 @@ function _gmm_em_1d(x::Vector{Float64}, k::Int;
             μ_new = sum_rx / sum_r
             sum_rs = 0.0
             for i in 1:n
-                r = exp(log_resp[i, j])
-                sum_rs += r * (x[i] - μ_new)^2
+                sum_rs += resp[i, j] * (x[i] - μ_new)^2
             end
-            σ2_new = max(sum_rs / sum_r, var_floor)
             μ[j] = μ_new
-            σ2[j] = σ2_new
+            σ2[j] = max(sum_rs / sum_r, var_floor)
             w[j] = sum_r / n
         end
         # Convergence check.
-        if abs(ll - prev_ll) < tol
-            break
-        end
+        settled = abs(ll - prev_ll) < tol
+        settled && break
         prev_ll = ll
     end
+    settled || @warn "the fit of $k density regimes had not settled after $max_iters steps; fewer regimes may describe these data"
 
     # Sort components ascending by mean so regime 1 = lowest density.
     perm = sortperm(μ)
@@ -831,8 +828,28 @@ function _unary_from_thresholds(x::Vector{Float64}, thresholds::Vector{Float64},
 end
 
 # ----------------------------------------------------------------------------
-# Per-emitter kNN density estimate: ρ_k = k / (π · r_k²) where r_k is the
-# Euclidean distance to the kth nearest neighbor (excluding self).
+# Area of the part of a disc of radius r around (x, y) that lies in the box, for a point in
+# the box: the disc, less the segments beyond the four sides, plus what two segments share
+# beyond a corner (they were taken off twice).
+# ----------------------------------------------------------------------------
+function _disc_area_in_box(x::Float64, y::Float64, r::Float64, (x0, x1), (y0, y1))
+    segment(d) = d >= r ? 0.0 : r^2 * acos(d / r) - d * sqrt(r^2 - d^2)
+    function corner(a, b)                       # the part of the disc beyond a and beyond b
+        a^2 + b^2 >= r^2 && return 0.0
+        s = sqrt(r^2 - b^2)
+        F(u) = (u * sqrt(max(r^2 - u^2, 0.0)) + r^2 * asin(min(u / r, 1.0))) / 2
+        return F(s) - F(a) - b * (s - a)
+    end
+    left, right, below, above = x - x0, x1 - x, y - y0, y1 - y
+    return π * r^2 - segment(left) - segment(right) - segment(below) - segment(above) +
+           corner(left, below) + corner(left, above) + corner(right, below) + corner(right, above)
+end
+
+# ----------------------------------------------------------------------------
+# Per-emitter kNN density estimate: ρ_k = k / A, where A is the area of the circle through
+# the kth nearest neighbor (excluding self) inside the bounding box of the data. The part
+# outside is empty because the field ends there; counted in, it makes the density at a
+# border up to 2 times too low (4 at a corner), which a mixture fit takes for a regime.
 # Returns a Vector{Float64} of densities (μm⁻²) of length n in the same order
 # as the input emitters. Returns NaN entries when n ≤ k or the kth NN
 # distance is zero (duplicate point — handled defensively; voronoi guard
@@ -845,6 +862,7 @@ function _knn_density(X::Matrix{Float64}, k::Int)
         fill!(densities, NaN)
         return densities
     end
+    xs, ys = extrema(view(X, 1, :)), extrema(view(X, 2, :))
     tree = _kdtree(X)
     @inbounds for i in 1:n
         idxs, dists = _knn(tree, view(X, :, i), k + 1)
@@ -852,7 +870,10 @@ function _knn_density(X::Matrix{Float64}, k::Int)
         # the first entry; the kth NN distance is at index k+1.
         rk = dists[end]
         if rk > 0
-            densities[i] = k / (π * rk^2)
+            disc = π * rk^2
+            area = _disc_area_in_box(X[1, i], X[2, i], rk, xs, ys)
+            # Points on one line have a box without an area.
+            densities[i] = k / (area > 1e-8 * disc ? area : disc)
         else
             densities[i] = NaN
         end
