@@ -26,12 +26,12 @@ function _kde_density(X::AbstractMatrix{Float64}, tree, sigma::Float64;
     return rho
 end
 
-# Left base of the dominant (cell) mode: scan left from the global peak of the
+# Left base and peak of the dominant (cell) mode: scan left from the global peak of the
 # smoothed log-density histogram to the first bin below `floorfrac` of the peak.
 function _kde_leftbase(vals::AbstractVector{<:Real}; nbins::Int = 140,
                        floorfrac::Float64 = 0.05, smooth::Int = 4)
     lo, hi = extrema(vals)
-    lo == hi && return lo
+    lo == hi && return lo, lo
     edges = collect(range(lo, hi, length = nbins + 1))
     centers = (edges[1:end-1] .+ edges[2:end]) ./ 2
     h = zeros(Int, nbins)
@@ -46,7 +46,7 @@ function _kde_leftbase(vals::AbstractVector{<:Real}; nbins::Int = 140,
     while i > 1 && hs[i] >= thr
         i -= 1
     end
-    return centers[i]
+    return centers[i], centers[pk]
 end
 
 # Binary dilate (`dilate=true`) / erode (`dilate=false`) by a square element of radius `r`.
@@ -140,10 +140,14 @@ function _kde_valley_footprint(x::Vector{Float64}, y::Vector{Float64},
     tree = _kdtree(X)
     sigma = cfg.sigma_nm / 1000          # nm → µm
     rho = _kde_density(X, tree, sigma; rmax_sigma = cfg.rmax_sigma)
-    rho_thr = 10^_kde_leftbase(log10.(rho .+ 1.0);
+    base, peak = _kde_leftbase(log10.(rho .+ 1.0);
                                nbins = cfg.valley_nbins,
                                floorfrac = cfg.valley_floorfrac,
-                               smooth = cfg.valley_smooth) - 1.0
+                               smooth = cfg.valley_smooth)
+    # At a straight edge half of the circle around a point is empty, so the density there is
+    # half the interior's. When no localization in the field is isolated, as in filtered data,
+    # the left base lies above that; the cap keeps the rim.
+    rho_thr = min(10^base - 1.0, (10^peak - 1.0) / 2)
     cell_mask = rho .>= rho_thr
     return _footprint_fill(x, y, cell_mask, fov;
                            bin = cfg.footprint_bin_um,
