@@ -182,7 +182,10 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
     # bg_img has layout [row, col] = [y_pixel, x_pixel].
     # CairoMakie's image! expects data[i,j] at (x[i], y[j]), so we transpose
     # to [col, row] = [x_pixel, y_pixel] before passing.
-    image!(ax, x_range, y_range, permutedims(bg_img, (2, 1)))
+    # Overlapping circles add up beyond the brightest color, which Makie cannot save, so
+    # each channel is limited to 1, as SMLMRender's save_image does.
+    limit(c) = typeof(c)(clamp(c.r, 0, 1), clamp(c.g, 0, 1), clamp(c.b, 0, 1))
+    image!(ax, x_range, y_range, permutedims(limit.(bg_img), (2, 1)))
 
     # ── 4. Cluster centroid markers ───────────────────────────────────────────
     if cfg.show_centroids
