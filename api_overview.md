@@ -531,7 +531,7 @@ Abstract supertype; each strategy is a concrete subtype dispatched as a
 | `core_frac` | `Float64` | 0.10 | relative-density gate: drop points below this fraction of the median neighbor count (`0` disables) |
 | `core_radius_nm` | `Float64` | 600 | neighborhood radius of that gate (nm) |
 | `alpha_adaptive` | `Bool` | `true` | alpha per triangle from the local point spacing |
-| `alpha_knn` | `Int` | 5 | neighbor count for the local spacing; should exceed the localizations per molecule |
+| `alpha_knn` | `Int` | 10 | neighbor count for the local spacing; should exceed the localizations per molecule |
 | `alpha_scale` | `Float64` | 2.0 | multiplier on the local spacing and on its median over the gated localizations |
 | `keep_internal` | `Bool` | `false` | keep internal holes (else solid cells) |
 | `min_cell_frac` | `Float64` | 1/3 | drop cells smaller than this fraction of the largest |
@@ -572,7 +572,7 @@ OuterPolygonConfig(alpha_nm=400.0, rho_k_thresh=50.0)
 ### `KdeValleyConfig <: AbstractEdgeClassifyConfig`
 
 **Source:** `src/edge_classify/classify.jl` + `src/edge_classify/gates.jl`
-**Algorithm:** Gaussian-KDE density → background/cell valley threshold → footprint fill → the same mask pipeline on the footprint subset. Adapts to each field of view.
+**Algorithm:** Gaussian-KDE density → background/cell valley threshold, at most half the cell's typical density → footprint fill → the same mask pipeline on the footprint subset. Adapts to each field of view.
 **Library:** NearestNeighbors.jl, AdaptivePredicates.jl (built-in pure-Julia Delaunay), Statistics
 
 **Extra fields:** `sigma_nm`=150, `rmax_sigma`=3.0, `valley_nbins`=140, `valley_floorfrac`=0.05, `valley_smooth`=4, `footprint_bin_um`=0.2, `footprint_closing_px`=3. Note `alpha_nm`=600 (`OuterPolygonConfig`: 300).
