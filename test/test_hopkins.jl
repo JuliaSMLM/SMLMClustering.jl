@@ -70,7 +70,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         keep(region) = [p for p in mixed if in_region(p[1], p[2], region)]
         cell = [CellPolygon(ring(3.0))]
         for region in (ring(3.0), cell)
-            @test 0.45 < H(mixed; region) < 0.55                 # 0.27 up to 0.4.5
+            @test 0.45 < H(mixed; region) < 0.55                 # 0.31 up to 0.4.5
             @test H(mixed; region) == H(keep(cell); region)
         end
         # Localizations on the outline belong to the cell, as in classify_emitters.

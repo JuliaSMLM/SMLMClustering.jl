@@ -62,7 +62,6 @@ Repeats are averaged.
   must together meet the coordinate rule of [`cluster_statistics`](@ref) (finite, at
   most 1e150 from the middle of their range on each axis); otherwise `ArgumentError`.
   A group with fewer than `n_samples` localizations inside the region gives `NaN`.
-  Up to 0.4.5 only the reference points were confined to the region.
   Reference points are drawn and tested in the data's own coordinates, so their
   precision is that of the coordinates (for lengths above the lower limit of about
   1e-150 µm in [`cluster`](@ref)): a point within rounding of a region edge
@@ -128,8 +127,8 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
     (n >= 2 && n_samples <= n) || return NaN
 
     # Reference-sampling envelope: the data bounding box by default, or the region's
-    # bounding box (with rejection back into the region) in region mode. 2D — use_3d is
-    # guarded upstream, so d == 2 whenever region !== nothing.
+    # bounding box (with rejection back into the region) in region mode, which is 2D:
+    # use_3d is guarded upstream, so d == 2 whenever region !== nothing.
     use_region = region !== nothing
     lo = Vector{Float64}(undef, d)
     hi = Vector{Float64}(undef, d)

@@ -79,7 +79,8 @@ with one restriction: the odds of a regime over the next lower one, `exp(U_{i,k-
 never fall as the density rises. When two variances differ, the fitted odds turn at one density
 beyond the mean of the narrower component, and past it the wider component would win on the
 wrong side: the sparsest localizations would get the densest regime. There the odds keep the
-value they have at the turn.
+value they have at the turn. (With three or more regimes, a middle one that never has the highest
+weighted density can pass part of the range below it to the regime above.)
 
 When `regime_thresholds` is supplied the GMM is bypassed and emitters are
 hard-binned (`U_{i,k}=0` for the matching bin, `10^6` for the rest). When
@@ -108,8 +109,8 @@ per group from the spread of the unary range:
 \lambda = \max\!\bigl(10^{-6},\; \mathrm{MAD}_i(U_{i,\max} - U_{i,\min})\bigr),
 ```
 
-where MAD is the median absolute deviation over valid emitters — a
-data-scale-free heuristic that needs no per-dataset tuning.
+where MAD is the median absolute deviation over valid emitters, taken from the costs of the
+fit before the odds are held: a data-scale-free heuristic that needs no per-dataset tuning.
 
 **Step 4 — connected components.** Foreground emitters (regime `≥ 2`) are
 grouped by breadth-first connected components over the neighbor graph
@@ -254,8 +255,8 @@ field. Up to 0.4.4 the fit could take the border for a regime: in simulated fiel
 five discs 2 times denser than a background of 300 µm⁻², 34% of the localizations got the right
 regime, and 91% do now; at a ratio of 1.5 with twelve discs, 60% and 81%; from a ratio of 3 on,
 the two differ by at most 0.2 percentage points for discs away from the border. In a square field
-turned by 45 degrees that correction gains nothing. There 54 to 77% are right at a ratio of 2 (eight
-simulated fields); up to 0.4.5, when the sparsest localizations could get the densest regime, 27 to 72%.
+turned by 45 degrees that correction gains nothing. There 55 to 77% are right at a ratio of 2 (eight
+simulated fields with discs of 0.5 µm radius); up to 0.4.5, when the sparsest localizations could get the densest regime, 27 to 72%.
 
 **kNN vs Voronoi-GMM.** The Voronoi default preserves backward compatibility
 and is the right estimator for blob-shaped clusters. For thin elongated
@@ -322,7 +323,8 @@ peak at k = 15–20, so the `density_k=20` default is robust.
 - **GMM-failure fallback.** If the EM fit collapses (variance collapse,
   all-equal densities, component starvation) the group's valid emitters fall
   back to regime 1 (background) and contribute no clusters.
-- **Localizations much sparser than the background** get the lowest regime. Up to 0.4.5 the
+- **Localizations much sparser than the background** get the lowest regime, unless a denser one
+  wins at every density. Up to 0.4.5 the
   soft models (the automatic fit and `regime_gaussians`) could give them the highest one: in a
   simulated cell of 150 µm⁻² with 40 clusters and 3 µm⁻² around it, all of those around it,
   which then joined clusters.
@@ -330,8 +332,9 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   `calibrate_regime_thresholds` compute the densities in each dataset by itself, as `cluster`
   does by default, and fit one model to all of them. For a config with `per_dataset=false` pass
   `per_dataset=false` here too: the densities of datasets that overlap in space then add up.
-  (Up to 0.4.5 they always did, and thresholds learned from two datasets of one field found 37 %
-  of the localizations in simulated patches 4 times denser than the background, against 96 %.)
+  (Up to 0.4.5 they always did, and thresholds learned from two datasets of one field with kNN
+  densities found 43 to 47 % of the localizations in simulated patches 4 times denser than the
+  background, against 98 to 99 % now.)
 - **Local MAP inference.** ICM is local MAP, not a global optimizer; pathological
   low-contrast data without a representative calibration ROI can still be
   fragile.

@@ -243,10 +243,9 @@ Edge cases (empty group, `n_samples > n_points`, zero-extent bbox) return
 **Bounded / non-convex domains.** Hopkins is observation-window sensitive: by default
 the uniform reference points are drawn over the data bounding box, so data that is
 uniform *inside a cell boundary* reads as falsely clustered. Pass a `region` polygon to
-confine the reference points to the actual domain — supply one explicitly, or use
-`:metadata` to read EdgeClassify's mask (`edge_cells`) straight off the SMLD. Drop the
-localizations outside the region first (for `:metadata`, keep `in_cell(edge_info)`): the
-sampled real points come from all of the data, and sparse ones outside bias `H` low.
+draw both kinds of points inside the actual domain: supply one explicitly, or use
+`:metadata` to read EdgeClassify's mask (`edge_cells`) straight off the SMLD. Localizations
+outside the region are left out.
 
 ```julia
 cfg = HopkinsConfig(n_samples = 100, region = edge_info.outer_polygon)  # explicit

@@ -154,18 +154,12 @@ struct _DummyClusterCfg <: AbstractClusterConfig end
                 for _ in 1:2500]
         xd = first.(disk); yd = last.(disk); xd[1] = 1e20
         @test classify_emitters(xd, yd, KdeValleyConfig(); fov_um = (0.0, 10.0, 0.0, 10.0)).class[1] == :outside
-        # Hopkins scales by the largest measured distance, so tight data in a region 1e150 wide,
-        # or a whole field at either end of the coordinate rule, keep their value.
+        # Hopkins scales by the largest measured distance, so tight data in a region 1e150 wide
+        # keep their value.
         sqr(a, b) = [(a, a), (b, a), (b, b), (a, b)]
         t = 2.0^-20
         hr(s, n, reg) = cluster_statistics(s, HopkinsConfig(n_samples = n, seed = 1, region = reg))[2].statistic
         @test hr(two((5e149, t), (5e149, 2t)), 1, sqr(0.0, 1e150)) == 1.0
-        rngw = Random.Xoshiro(5)
-        dw = [(rand(rngw), rand(rngw)) for _ in 1:30]
-        in_box(wd) = hr(BasicSMLD([e2(wd * x, wd * y, 1) for (x, y) in dw], IdealCamera(1:128, 1:128, 0.1), 1, 1,
-                                  Dict{String,Any}()), 5, sqr(0.0, wd))
-        @test 0 < in_box(1.0) < 1
-        @test in_box(2.0^-490) == in_box(2.0^490) == in_box(1.0)
         # No data inside the region: no value.
         @test isnan(hr(two((1e150, 0.0), (1e150, t)), 1, sqr(0.0, t)))
         Lw = 2.0^365

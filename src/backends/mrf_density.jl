@@ -89,9 +89,8 @@ patch-interior detection at the cost of some boundary blur. Default
   provided, GMM is bypassed but soft unaries are preserved, so the Potts prior
   can still flip borderline interior points. With a soft model (this one or the
   automatic fit), the odds of a denser regime never fall as the density rises, also
-  where a wide component of the fit would win again on the far side of a narrow one.
-  Up to 0.4.5 the sparsest localizations, such as those outside a cell, could get the
-  highest regime.
+  where a wide component of the fit would win again on the far side of a narrow one, so
+  the sparsest localizations, such as those outside a cell, are not the highest regime.
 - `density_estimator::Symbol = :voronoi`: per-emitter density estimator.
   `:voronoi` uses 1/Voronoi-cell-area; `:knn` uses k / (π · r_k²) where
   `r_k` is the `density_k`-th nearest-neighbor distance. Near the border of the data,
@@ -605,8 +604,7 @@ neighbors provide enough Potts support.
 
 Densities are computed in each dataset by itself, and one model is fitted to all of them.
 Give `per_dataset` the value the config will have: with `per_dataset = false` the datasets
-are taken as one, and where they overlap in space their densities add up. (Up to 0.4.5 they
-always did.)
+are taken as one, and where they overlap in space their densities add up.
 
 See also: [`calibrate_regime_thresholds`](@ref), [`MRFDensityClusterConfig`](@ref).
 """
@@ -628,7 +626,9 @@ function calibrate_regime_gaussians(smld::SMLMData.BasicSMLD;
 
     log_rho = _log_density_values(smld, density_estimator, density_k, per_dataset)
     length(log_rho) >= n_regimes ||
-        throw(ArgumentError("calibrate_regime_gaussians: only $(length(log_rho)) valid emitters after filtering NaN densities, need ≥ $n_regimes"))
+        throw(ArgumentError("calibrate_regime_gaussians: only $(length(log_rho)) valid emitters after filtering NaN densities, need ≥ $n_regimes" *
+                            (density_estimator === :knn ? "; each dataset needs more than density_k = $density_k " *
+                             "localizations (per_dataset = false takes all datasets as one)" : "")))
 
     fit = _gmm_em_1d(log_rho, n_regimes)
     fit === nothing &&
@@ -680,8 +680,7 @@ fixing the regime boundary at the value learned from a higher-quality fit.
 - `per_dataset::Bool = true`: compute the densities in each dataset by itself, as
   `cluster` does with its own default; datasets of fewer than 3 localizations are left
   out. Give it the value the config will have. With `false` the datasets are taken as
-  one, and where they overlap in space their densities add up. (Up to 0.4.5 they always
-  did.)
+  one, and where they overlap in space their densities add up.
 
 # Boundary computation
 This section is the one statement of the rules; the code comments and the
@@ -800,20 +799,39 @@ function _warn_empty_regimes(thresholds::Vector{Float64}, n_regimes::Int)
 end
 
 # ----------------------------------------------------------------------------
-# Build the unary cost matrix U[i, k] = -log(w_k * N(x[i] | μ_k, σ_k²)), used in step 3
-# (MRF refinement) as the data term, with one restriction: the odds of a regime over the
-# next lower one never fall as the density rises. With unequal variances the fitted odds
-# turn at one density, and beyond it the wider component wins on the wrong side, so that
-# the localizations far sparser than the background would be the densest regime. The turn
-# lies beyond the mean of the narrower component; past it the odds keep their value there.
-# Each regime is then one interval of density before the neighbors are asked, as with
-# regime_thresholds, and up to the turn the costs are those of the fit.
+# Build the unary cost matrix U[i, k] = -log(w_k * N(x[i] | μ_k, σ_k²)).
+# Used in step 3 (MRF refinement) as the data term.
 # ----------------------------------------------------------------------------
 function _unary_from_gmm(x::Vector{Float64}, fit)
+    n = length(x)
+    k = length(fit.means)
+    U = Matrix{Float64}(undef, n, k)
+    @inbounds for j in 1:k
+        μj = fit.means[j]
+        σ2j = fit.vars[j]
+        log_w = log(max(fit.weights[j], 1e-300))
+        log_norm = 0.5 * log(2π * σ2j)
+        inv_2σ2 = 1.0 / (2.0 * σ2j)
+        for i in 1:n
+            U[i, j] = log_norm + (x[i] - μj)^2 * inv_2σ2 - log_w
+        end
+    end
+    return U
+end
+
+# ----------------------------------------------------------------------------
+# Rewrite the costs U of a Gaussian fit so that the odds of a regime over the next lower
+# one never fall as the density rises. With unequal variances the fitted odds turn at one
+# density, beyond the mean of the narrower component, and past it the wider component wins
+# on the wrong side: the localizations far sparser than the background would be the densest
+# regime. Past the turn the odds keep their value there; up to it the costs are the fit's.
+# Each regime is then one interval of density before the neighbors are asked. (With three
+# or more, a middle one that never wins still counts here, so a boundary can differ from
+# that of _regime_thresholds.)
+# ----------------------------------------------------------------------------
+function _hold_odds!(U::Matrix{Float64}, x::Vector{Float64}, fit)
     μ, σ² = fit.means, fit.vars
     w = max.(fit.weights, 1e-300)
-    U = Matrix{Float64}(undef, length(x), length(μ))
-    U[:, 1] .= 0.5 * log(2π * σ²[1]) .+ (x .- μ[1]) .^ 2 ./ (2 * σ²[1]) .- log(w[1])
     for k in 2:length(μ)
         Q = _centered_quadratic(μ[k-1], σ²[k-1], w[k-1], μ[k], σ²[k], w[k])
         turn = Q.c - Q.B / (2 * Q.A)
@@ -1147,6 +1165,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
         log_rho_valid = log_rho[valid_idxs]
         local fit_means_for_metadata::Vector{Float64}
         local U::Matrix{Float64}
+        soft_fit = validated_regime_gaussians
         if cfg.regime_thresholds !== nothing
             U = _unary_from_thresholds(log_rho_valid, cfg.regime_thresholds, cfg.n_regimes)
             fit_means_for_metadata = fill(NaN, cfg.n_regimes)
@@ -1167,6 +1186,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
                 push!(means_per_group, fill(NaN, cfg.n_regimes))
                 continue
             end
+            soft_fit = fit
             U = _unary_from_gmm(log_rho_valid, fit)
             fit_means_for_metadata = collect(fit.means)
         end
@@ -1199,7 +1219,8 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
             end
         end
 
-        # Auto-λ heuristic: MAD of per-emitter unary range over valid points.
+        # Auto-λ heuristic: MAD of per-emitter unary range over valid points, from the costs
+        # of the fit: held odds are equal for all points past the turn, and λ would vanish.
         λ = if cfg.smoothness_lambda === nothing
             ranges = Vector{Float64}(undef, n_v)
             @inbounds for i in 1:n_v
@@ -1221,6 +1242,7 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
         push!(means_per_group, fit_means_for_metadata)
 
         # Step 3 (cont.): ICM.
+        soft_fit === nothing || _hold_odds!(U, log_rho_valid, soft_fit)
         labels_valid = Vector{Int}(undef, n_v)
         _icm_potts!(labels_valid, U, adj_valid, λ, cfg.icm_iters)
 

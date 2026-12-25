@@ -156,7 +156,7 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
     end
 
     @testset "the odds of a denser regime never fall as the density rises" begin
-        unary = SMLMClustering._unary_from_gmm
+        unary(x, fit) = SMLMClustering._hold_odds!(SMLMClustering._unary_from_gmm(x, fit), x, fit)
         best(x, fit) = [argmin(u) for u in eachrow(unary(x, fit))]
         lwn(x, m, v, w) = log(w) - 0.5 * log(2π * v) - (x - m)^2 / (2v)
         costs(x, f) = [-lwn(x, f.means[k], f.vars[k], f.weights[k]) for x in x, k in eachindex(f.means)]
@@ -224,6 +224,12 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
             @test mean(dense[kind .== :outside]) < 0.05          # 1.0 up to 0.4.5
             @test mean(dense[kind .== :cluster]) > 0.9
             @test maximum(info.cluster_sizes) < 0.1 * 4241
+            # The smoothing weight is that of the fit's own costs: 0.7 here. From the held odds
+            # it would be a third of that, with twice as many small false clusters.
+            x = SMLMClustering._log_density_values(smld, :voronoi, 20, true)
+            U = SMLMClustering._unary_from_gmm(x, soft)
+            ranges = abs.(U[:, 2] .- U[:, 1])
+            @test only(out.metadata["mrf_lambda_used"]) ≈ median(abs.(ranges .- median(ranges)))
         end
     end
 
@@ -749,7 +755,7 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
             found(c) = mean(cluster(smld, c)[1].metadata["mrf_regime_per_emitter"][patch] .== 2)
             thr = calibrate_regime_thresholds(smld; cal..., density_estimator = est)
             soft = calibrate_regime_gaussians(smld; cal..., density_estimator = est)
-            # :knn 0.96; 0.37 up to 0.4.5
+            # 0.99; 0.46 and 0.42 up to 0.4.5
             est === :knn && @test found(cfg(regime_thresholds = thr)) > 0.9
             est === :knn && @test found(cfg(regime_gaussians = soft)) > 0.9
             # One fit to the densities of both recordings, each measured by itself.
@@ -763,6 +769,9 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
             @test pooled.means[1] > soft.means[1] + 0.5              # twice as dense
             @test calibrate_regime_thresholds(smld; cal..., density_estimator = est, per_dataset = false) ==
                   calibrate_regime_thresholds(one; cal..., density_estimator = est)
+            # The error of datasets too small for density_k names the cause.
+            est === :knn && @test_throws "density_k = 20" calibrate_regime_gaussians(
+                _make_2d_smld([(rand(rng), rand(rng), ds) for ds in 1:4 for _ in 1:18]); cal...)
             # A dataset of fewer than 3 localizations has no density, as in cluster.
             @test calibrate_regime_gaussians(_make_2d_smld([pts; (1.0, 1.0, 3); (2.0, 2.0, 3)]);
                                              cal..., density_estimator = est) == soft
