@@ -100,6 +100,9 @@ while filling sub-cell texture (e.g. inter-cluster gaps on dense cells, which th
 `in_region(x, y, mask)` tests membership and `region_area(mask)` sums the enclosed area.
 The same `MultiCellMask` is accepted directly as a Hopkins observation window.
 
+All datasets of the SMLD go into one mask, as repeated recordings of one field should. When
+the datasets are different fields, classify each by itself; [Hopkins statistic](@ref) shows how.
+
 ## Strategies (configs)
 
 Each config is a `<: AbstractEdgeClassifyConfig` (sibling of `AbstractClusterConfig`)

@@ -62,7 +62,7 @@ independent repeats.
 | `seed` | `nothing` | — | when set (`Int`), seeds an internal `Xoshiro` for reproducibility; when `nothing`, uses the global RNG |
 | `use_3d` | `false` | — | include the z-coordinate and use $d = 3$ in the formula |
 | `per_dataset` | `true` | — | when `true`, compute Hopkins per dataset and report the across-dataset mean as `statistic`; when `false`, pool all emitters into a single $H$ |
-| `region` | `nothing` | — | observation window (2D): reference points are drawn inside it and localizations outside it are left out. `nothing` = data bounding box; a polygon `Vector{NTuple{2,Float64}}`; a multi-cell mask `Vector{CellPolygon}` = inside its cells, outside their holes; `:metadata` = read `smld.metadata["edge_cells"]`, or failing that `smld.metadata["edge_outer_polygon"]` (written by `classify_emitters`); `Dict(dataset_id => polygon)` = per dataset. Every polygon and ring needs at least 3 finite vertices, and whenever a group is sampled (one too small returns `NaN` first) the region's bounding box and the data must together be finite and at most 1e150 from the middle of their range on each axis (`ArgumentError` otherwise). Incompatible with `use_3d = true` |
+| `region` | `nothing` | — | observation window (2D): reference points are drawn inside it and localizations outside it are left out. `nothing` = data bounding box; a polygon `Vector{NTuple{2,Float64}}`; a multi-cell mask `Vector{CellPolygon}` = inside its cells, outside their holes, for each dataset only the cells it fills (see the notes); `:metadata` = read `smld.metadata["edge_cells"]`, or failing that `smld.metadata["edge_outer_polygon"]` (written by `classify_emitters`); `Dict(dataset_id => polygon)` or `Dict(dataset_id => mask)` = one region per dataset. Every polygon and ring needs at least 3 finite vertices, and whenever a group is sampled (one too small returns `NaN` first) the region's bounding box and the data must together be finite and at most 1e150 from the middle of their range on each axis (`ArgumentError` otherwise). Incompatible with `use_3d = true` |
 
 Validated at dispatch entry: `n_samples ≥ 1` and `random_repeats ≥ 1`, else an
 `ArgumentError` is raised.
@@ -140,6 +140,24 @@ With `per_dataset = true`, a `NaN` group is recorded in
   Up to 0.4.5 the region held only the reference points, and a real point could be drawn
   outside it: 1 % of localizations around a simulated uniform cell brought $H$ down from
   0.50 to 0.35, and 5 % to 0.27.
+- **Several datasets and one mask.** `classify_emitters` makes one mask from all datasets.
+  When they are different fields, it also has the cells of the others, where a dataset has
+  no localizations, and up to 0.4.5 evenly filled cells side by side read 1.0. Each dataset
+  is now measured in the cells it fills: a cell where its density is below a tenth of that
+  in the cell with most of its localizations is left out. This also leaves out a cell of
+  the same field that is more than ten times dimmer.
+
+  It cannot separate cells that **overlap** in coordinates, as when every field has its cell
+  in the middle: they become one cell of the joint mask, and evenly filled cells still read
+  too high (0.6 to 1.0 for simulated cells of 6 µm shifted by 1 to 5 µm). Give each field its
+  own mask:
+
+  ```julia
+  using SMLMData
+  masks = Dict(d => classify_emitters(@filter(smld, dataset == d), KdeValleyConfig())[2].cells
+               for d in 1:smld.n_datasets)
+  _, info = cluster_statistics(smld, HopkinsConfig(region = masks))
+  ```
 - **Sampling variance.** $H$ is a Monte-Carlo estimate: each call draws random
   reference and sample points, so successive runs differ. Raise `random_repeats`
   to average the variance down (linear cost), and set `seed` to make a run

@@ -245,7 +245,9 @@ the uniform reference points are drawn over the data bounding box, so data that 
 uniform *inside a cell boundary* reads as falsely clustered. Pass a `region` polygon to
 draw both kinds of points inside the actual domain: supply one explicitly, or use
 `:metadata` to read EdgeClassify's mask (`edge_cells`) straight off the SMLD. Localizations
-outside the region are left out.
+outside the region are left out, and each dataset is measured in the cells of the mask that it
+fills. When datasets are different fields with cells at overlapping places, give one mask for
+each, `region = Dict(dataset => mask)`.
 
 ```julia
 cfg = HopkinsConfig(n_samples = 100, region = edge_info.outer_polygon)  # explicit

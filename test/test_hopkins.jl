@@ -98,4 +98,38 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test isnan(H(outside; region = ring(3.0)))
     end
 
+    @testset "several datasets, one mask" begin
+        # n localizations spread evenly over a disc of radius 3 µm about (cx, 6).
+        rng = Xoshiro(32)
+        disc(n, cx, ds) = map(1:n) do _
+            r = 3 * sqrt(rand(rng)); t = 2π * rand(rng)
+            (cx + r * cos(t), 6 + r * sin(t), ds)
+        end
+        H(smld; kw...) = cluster_statistics(smld,
+            HopkinsConfig(; n_samples = 100, random_repeats = 20, seed = 1, kw...))[2].extras[:hopkins_per_dataset]
+        even(v) = all(h -> 0.45 < h < 0.55, v)
+        # Two fields with the cells side by side, and a few localizations of each field at the place of the other's cell.
+        pts = [disc(8000, 5.0, 1); disc(8000, 14.0, 2); disc(400, 14.0, 1); disc(400, 5.0, 2)]
+        smld, info = classify_emitters(_make_2d_smld(pts; n_datasets = 2), OuterPolygonConfig())
+        @test length(info.cells) == 2
+        @test even(H(smld; region = :metadata))                  # both 1.0 up to 0.4.5 without the few
+        @test even(H(smld; region = info.cells))
+        # Also after the other field is taken out.
+        @test even(H(@filter(smld, dataset == 1); region = :metadata))
+        # A dimmer cell of the same field counts, down to a tenth of the density.
+        two = info.cells
+        @test only(H(_make_2d_smld([disc(8000, 5.0, 1); disc(1600, 14.0, 1)]); region = two)) > 0.58
+        @test even(H(_make_2d_smld([disc(8000, 5.0, 1); disc(400, 14.0, 1)]); region = two))
+
+        # Fields whose cells overlap need one mask each: their joint mask is one cell.
+        smld, info = classify_emitters(_make_2d_smld([disc(8000, 5.0, 1); disc(8000, 8.0, 2)]; n_datasets = 2),
+                                       OuterPolygonConfig())
+        @test length(info.cells) == 1
+        masks = Dict(d => classify_emitters(@filter(smld, dataset == d), OuterPolygonConfig())[2].cells for d in 1:2)
+        @test even(H(smld; region = masks))
+        @test H(smld; region = masks) == H(smld; region = Dict(d => masks[d][1].outer for d in 1:2))
+        @test_throws ArgumentError H(smld; region = Dict(1 => masks[1]))
+        @test_throws ArgumentError H(smld; region = Dict(1 => masks[1], 2 => CellPolygon[]))
+    end
+
 end
