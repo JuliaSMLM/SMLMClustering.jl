@@ -21,7 +21,7 @@ Assign a cluster id to every emitter (`0` = noise, `1..K` = clusters).
 | [Precision DBSCAN](@ref) | density, σ-weighted neighborhood | 2D + 3D | yes (KD-tree) |
 | [HDBSCAN](@ref) | hierarchical density | 2D + 3D | moderate |
 | [Hierarchical](@ref) | agglomerative linkage | 2D + 3D | no (O(*n*²) per group) |
-| [Voronoi (SR-Tesseler)](@ref "Voronoi (SR-Tesseler)") | tessellation density | 2D only | yes |
+| [Voronoi](@ref "Voronoi") | tessellation density | 2D only | yes |
 | [MRF density-regime](@ref "MRF density-regime") | GMM + Potts MRF on a neighbor graph | 2D only | yes |
 | [Point hysteresis](@ref "Point hysteresis") | seed-and-grow on a kNN graph | 2D + 3D | yes |
 
@@ -97,7 +97,7 @@ inner_out, info = cluster(inner, DBSCANConfig(eps_nm = 50.0, min_points = 5))
 - **Density-based vs. tessellation vs. hierarchical.** Density methods
   ([DBSCAN](@ref), [Point hysteresis](@ref "Point hysteresis")) grow clusters from
   regions where points are closer than a length scale. Tessellation methods
-  ([Voronoi (SR-Tesseler)](@ref "Voronoi (SR-Tesseler)"), [Voronoi density](@ref))
+  ([Voronoi](@ref "Voronoi"), [Voronoi density](@ref))
   turn each point's Voronoi-cell area into a local density and threshold on it.
   Hierarchical methods ([Hierarchical](@ref), [HDBSCAN](@ref)) build a tree of
   merges and cut it. The [MRF density-regime](@ref "MRF density-regime") backend
@@ -120,8 +120,8 @@ cluster.*
 - **Single global `ε` fails** when tight aggregates coexist with extended
   structure → use the [MRF density-regime](@ref "MRF density-regime") backend, which
   infers per-emitter density regimes.
-- **Want a parameter-light, calibration-free 2D density rule** following
-  SR-Tesseler → [Voronoi (SR-Tesseler)](@ref "Voronoi (SR-Tesseler)").
+- **Want a parameter-light, calibration-free 2D density rule** →
+  [Voronoi](@ref "Voronoi").
 - **Small groups, want a specific cluster count or a dendrogram** →
   [Hierarchical](@ref).
 - **Just need a density feature for your own downstream thresholding** →

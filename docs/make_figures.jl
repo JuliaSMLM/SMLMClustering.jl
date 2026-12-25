@@ -190,7 +190,7 @@ function fig_hopkins()
 end
 
 # ---------------------------------------------------------------------------
-# 4. Voronoi density: per-emitter density feature → SR-Tesseler clusters.
+# 4. Voronoi density: per-emitter density feature → clusters of dense cells.
 # ---------------------------------------------------------------------------
 function fig_voronoi()
     println("[voronoi]")
@@ -204,7 +204,7 @@ function fig_voronoi()
     out, info = cluster(smld, VoronoiConfig(density_factor = 2.0, min_points = 12))
 
     fig = Figure(size = (820, 420))
-    Label(fig[0, 1:2], "Voronoi / SR-Tesseler"; fontsize = 18, font = :bold)
+    Label(fig[0, 1:2], "Voronoi"; fontsize = 18, font = :bold)
     ax1 = blank_axis(fig[1, 1]; title = "per-emitter Voronoi density (log₁₀ µm⁻²)")
     finite = isfinite.(logd)
     scatter!(ax1, x[finite], y[finite]; color = logd[finite], colormap = :magma, markersize = 3)

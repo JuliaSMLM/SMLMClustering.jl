@@ -225,9 +225,10 @@ MRFDensityClusterConfig(graph_kind = :knn, graph_k = 12, smoothness_lambda = 0.5
 ### `VoronoiConfig <: AbstractClusterConfig`
 
 **Source:** `src/backends/voronoi.jl`
-**Algorithm:** Voronoi-tessellation density clustering (SR-Tesseler)
+**Algorithm:** density clustering by the area of each point's own Voronoi cell
 **Library:** DelaunayTriangulation.jl
-**Reference:** Levet et al., Nat. Methods 2015
+**Related:** SR-Tesseler (Levet et al., Nat. Methods 2015), which takes the density over a
+cell and its neighbors; the clusters differ
 
 **Fields:**
 

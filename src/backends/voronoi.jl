@@ -1,4 +1,4 @@
-# Voronoi-tessellation backend (SR-Tesseler-style density clustering).
+# Voronoi-tessellation backend: density clustering by the area of each point's own cell.
 #
 # Localizations are clustered by local Voronoi-cell density: each point's cell
 # area is compared against the group's mean area; points in cells smaller than
@@ -6,8 +6,9 @@
 # via connected components over neighboring cells. Small components
 # are relabeled noise via `min_points`.
 #
-# Reference: Levet et al., "SR-Tesseler: a method to segment and quantify
-# localization-based super-resolution microscopy data," Nat. Methods (2015).
+# The idea is that of Levet et al., "SR-Tesseler: a method to segment and quantify
+# localization-based super-resolution microscopy data," Nat. Methods (2015). The rule is
+# not: SR-Tesseler takes the density over a cell and its neighbors.
 #
 # Uses DelaunayTriangulation.jl (pure Julia, 2D). 3D clustering is not
 # supported — `use_3d=true` raises an error.
@@ -16,8 +17,11 @@
     VoronoiConfig(; density_factor=2.0, min_points=5, use_3d=false,
                     per_dataset=true, remove_unclustered=false)
 
-Configuration for Voronoi-tessellation-based (SR-Tesseler) clustering of SMLM
-localizations.
+Configuration for clustering SMLM localizations by the area of their Voronoi cells.
+
+The idea is that of SR-Tesseler (Levet et al., Nat. Methods 2015), but the rule is not:
+SR-Tesseler takes the density over a cell and its neighbors, `VoronoiConfig` over the
+cell alone. The clusters differ, so do not report them as those of SR-Tesseler.
 
 # Algorithm
 1. Build the Voronoi tessellation of the localization coordinates (per

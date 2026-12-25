@@ -325,5 +325,6 @@ straddles its edge. Diagnostic only — it does not change `class`. Returns a
   χ-shape variants are reasonable alternatives for the boundary loop.
 - **Related density-segmentation lineage** (the contrast for the density gate): Levet
   et al., "SR-Tesseler", *Nat. Methods* 12, 1065–1071 (2015),
-  [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — Voronoi-area density
-  thresholded at a valley; `KdeValleyConfig` is the KDE analogue of that idea.
+  [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — density from Voronoi
+  cells, cut at a multiple of the mean density; `KdeValleyConfig` cuts a kernel density
+  at a valley of its distribution.
