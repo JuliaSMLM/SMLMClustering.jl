@@ -57,12 +57,12 @@ independent repeats.
 
 | field | default | unit | meaning |
 |---|---|---|---|
-| `n_samples` | `20` | — | number of reference / sampled points $m$ per repeat; if it exceeds a group's point count, that group returns `NaN` (not an error, as long as the coordinates are valid: finite and at most 1e150 from the middle of their range on each axis; otherwise `ArgumentError`) |
+| `n_samples` | `20` | — | number of reference / sampled points $m$ per repeat; if it exceeds a group's point count (inside `region`, when one is given), that group returns `NaN` (not an error, as long as the coordinates are valid: finite and at most 1e150 from the middle of their range on each axis; otherwise `ArgumentError`) |
 | `random_repeats` | `1` | — | number of independent repeats to average; higher reduces variance at linear cost |
 | `seed` | `nothing` | — | when set (`Int`), seeds an internal `Xoshiro` for reproducibility; when `nothing`, uses the global RNG |
 | `use_3d` | `false` | — | include the z-coordinate and use $d = 3$ in the formula |
 | `per_dataset` | `true` | — | when `true`, compute Hopkins per dataset and report the across-dataset mean as `statistic`; when `false`, pool all emitters into a single $H$ |
-| `region` | `nothing` | — | observation window for the uniform **reference** points (2D). `nothing` = data bounding box; a polygon `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; a multi-cell mask `Vector{CellPolygon}` = inside its cells, outside their holes; `:metadata` = read `smld.metadata["edge_cells"]`, or failing that `smld.metadata["edge_outer_polygon"]` (written by `classify_emitters`); `Dict(dataset_id => polygon)` = per dataset. Every polygon and ring needs at least 3 finite vertices, and whenever a group is sampled (one too small returns `NaN` first) the region's bounding box and the data must together be finite and at most 1e150 from the middle of their range on each axis (`ArgumentError` otherwise). Incompatible with `use_3d = true` |
+| `region` | `nothing` | — | observation window (2D): reference points are drawn inside it and localizations outside it are left out. `nothing` = data bounding box; a polygon `Vector{NTuple{2,Float64}}`; a multi-cell mask `Vector{CellPolygon}` = inside its cells, outside their holes; `:metadata` = read `smld.metadata["edge_cells"]`, or failing that `smld.metadata["edge_outer_polygon"]` (written by `classify_emitters`); `Dict(dataset_id => polygon)` = per dataset. Every polygon and ring needs at least 3 finite vertices, and whenever a group is sampled (one too small returns `NaN` first) the region's bounding box and the data must together be finite and at most 1e150 from the middle of their range on each axis (`ArgumentError` otherwise). Incompatible with `use_3d = true` |
 
 Validated at dispatch entry: `n_samples ≥ 1` and `random_repeats ≥ 1`, else an
 `ArgumentError` is raised.
@@ -113,7 +113,8 @@ whose coordinates break the package's coordinate rule, NaN, Inf or more than 1e1
 from the middle of their range, raises `ArgumentError` instead, whatever its size):
 
 - an **empty group** (no emitters in that dataset),
-- **`n_samples > n_points`** for the group (or fewer than 2 points),
+- **`n_samples > n_points`** for the group (or fewer than 2 points), counting only the
+  points inside `region` when one is given,
 - a **zero-extent bounding box** — all points coincident along some axis, so
   uniform sampling is degenerate.
 
@@ -129,19 +130,16 @@ With `per_dataset = true`, a `NaN` group is recorded in
   bbox references fall in the empty corners, far from any data, inflating $H$. Pass a
   `region` polygon or cell mask (or `:metadata` to use EdgeClassify's `edge_cells`,
   falling back to `edge_outer_polygon`) to
-  sample references inside the actual domain and recover the correct null.
-  !!! warning "Drop the localizations outside the region first"
-      `region` confines only the reference points. The sampled real points come from
-      all of the data, and a few percent of sparse localizations outside the region
-      bring $H$ of a uniform cell down from 0.5 to about 0.25. After
-      `classify_emitters`, which returns every emitter, keep the ones in the cell:
+  sample both kinds of points inside the actual domain and recover the correct null:
 
-      ```julia
-      smld_out, edge = classify_emitters(smld, KdeValleyConfig())
-      inside = SMLMData.BasicSMLD(smld_out.emitters[in_cell(edge)], smld_out.camera,
-                                  smld_out.n_frames, smld_out.n_datasets, smld_out.metadata)
-      _, info = cluster_statistics(inside, HopkinsConfig(region = :metadata))
-      ```
+  ```julia
+  smld_out, _ = classify_emitters(smld, KdeValleyConfig())
+  _, info = cluster_statistics(smld_out, HopkinsConfig(region = :metadata))
+  ```
+
+  Up to 0.4.5 the region held only the reference points, and a real point could be drawn
+  outside it: 1 % of localizations around a simulated uniform cell brought $H$ down from
+  0.50 to 0.35, and 5 % to 0.27.
 - **Sampling variance.** $H$ is a Monte-Carlo estimate: each call draws random
   reference and sample points, so successive runs differ. Raise `random_repeats`
   to average the variance down (linear cost), and set `seed` to make a run

@@ -55,4 +55,47 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test_throws ArgumentError cluster_statistics(smld, HopkinsConfig(region = [(0.0, 0.0), (1.0, 1.0)], per_dataset = false))
     end
 
+    @testset "localizations outside the region change nothing" begin
+        # An evenly filled disc of radius 3 µm, and others around it.
+        rng = Xoshiro(31)
+        disc(n, R0, R1; ds = 1) = map(1:n) do _
+            r = sqrt(R0^2 + (R1^2 - R0^2) * rand(rng)); t = 2π * rand(rng)
+            (5 + r * cos(t), 5 + r * sin(t), ds)
+        end
+        inside, outside = disc(3000, 0, 3), disc(150, 3.1, 5)
+        ring(R) = [(5 + R * cos(t), 5 + R * sin(t)) for t in range(0, 2π, length = 361)[1:360]]
+        H(pts; kw...) = cluster_statistics(_make_2d_smld(pts),
+            HopkinsConfig(; n_samples = 100, random_repeats = 20, seed = 1, kw...))[2].statistic
+        mixed = shuffle(rng, [inside; outside])
+        keep(region) = [p for p in mixed if in_region(p[1], p[2], region)]
+        cell = [CellPolygon(ring(3.0))]
+        for region in (ring(3.0), cell)
+            @test 0.45 < H(mixed; region) < 0.55                 # 0.27 up to 0.4.5
+            @test H(mixed; region) == H(keep(cell); region)
+        end
+        # Localizations on the outline belong to the cell, as in classify_emitters.
+        corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]
+        for region in (corners, [CellPolygon(corners)])
+            on = [(x, y, 1) for (x, y) in corners]
+            @test isfinite(H([on; (9.0, 9.0, 1)]; region, n_samples = 4))
+            @test isnan(H([on; (9.0, 9.0, 1)]; region, n_samples = 5))
+        end
+        # A hole of the mask is outside it, and so are the localizations in it.
+        holed = [CellPolygon(ring(3.0), [ring(1.0)])]
+        @test length(keep(holed)) < length(keep(cell)) - 200
+        @test H(mixed; region = holed) == H(keep(holed); region = holed)
+        # The outline that classify_emitters writes, and one outline per dataset.
+        smld = _make_2d_smld(mixed)
+        smld.metadata["edge_cells"] = cell
+        @test cluster_statistics(smld, HopkinsConfig(n_samples = 100, random_repeats = 20, seed = 1,
+                                                     region = :metadata))[2].statistic == H(mixed; region = cell)
+        two = [mixed; [(x, y, 2) for (x, y, _) in mixed]]
+        _, info = cluster_statistics(_make_2d_smld(two), HopkinsConfig(n_samples = 100, random_repeats = 20,
+                                                                       seed = 1, region = Dict(1 => ring(3.0), 2 => ring(0.1))))
+        @test info.extras[:hopkins_per_dataset][1] == H(mixed; region = ring(3.0))
+        # Fewer localizations inside than are sampled: no value.
+        @test isnan(info.extras[:hopkins_per_dataset][2])
+        @test isnan(H(outside; region = ring(3.0)))
+    end
+
 end
