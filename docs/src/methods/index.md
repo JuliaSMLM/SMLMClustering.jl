@@ -71,6 +71,8 @@ fall in the membrane). If both wrote to `emitter.id`, the second step would over
 the first.
 
 ```julia
+using SMLMClustering, SMLMData
+
 # Classify, keep the cell interior, then cluster within it.
 _, edge = classify_emitters(smld, KdeValleyConfig())
 keep    = [e for (e, c) in zip(smld.emitters, edge.class) if c === :interior]

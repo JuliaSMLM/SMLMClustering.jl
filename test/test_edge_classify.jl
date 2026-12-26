@@ -1,5 +1,6 @@
 using Test
 using Random
+using Statistics
 using SMLMClustering
 using SMLMData
 
@@ -75,7 +76,8 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         # EVERY point duplicated past alpha_knn: without the coincident-coordinate
         # dedup, every k-NN distance is 0 → adaptive α collapses to 0 → no loops. The
         # shape must still form (dedup runs before the alpha-shape).
-        xd = repeat(x, inner = 6); yd = repeat(y, inner = 6)   # 5 exact copies each
+        copies = OuterPolygonConfig().alpha_knn + 1
+        xd = repeat(x, inner = copies); yd = repeat(y, inner = copies)
         infod = classify_emitters(xd, yd, OuterPolygonConfig(rho_k_thresh = 50.0); fov_um = _FOV)
         @test !isempty(infod.cells) && infod.n_interior > 0
         # a far-outlier localization must not blow the footprint/enclosure raster
@@ -329,8 +331,84 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         for _ in 1:50
             push!(x, 10rand(rng)); push!(y, 10rand(rng)); push!(cell, false)
         end
-        info = classify_emitters(x, y, KdeValleyConfig(); fov_um = _FOV)
+        info = classify_emitters(x, y, KdeValleyConfig(alpha_knn = 5); fov_um = _FOV)
         @test count(in_cell(info) .& cell) > 0.8 * count(cell)
+    end
+
+    @testset "the rim of a dense cell with nothing around it" begin
+        # An evenly filled disc of radius 3 µm. At its edge the density is half the interior's.
+        rng = Xoshiro(41)
+        polar(r, t) = (5 + r * cos(t), 5 + r * sin(t))
+        disc(ρ, R0, R1) = [polar(sqrt(R0^2 + (R1^2 - R0^2) * rand(rng)), 2π * rand(rng)) for _ in 1:round(Int, ρ * π * (R1^2 - R0^2))]
+        for ρ in (300.0, 1000.0)
+            pts = disc(ρ, 0, 3)
+            info = classify_emitters(first.(pts), last.(pts), KdeValleyConfig(); fov_um = _FOV)
+            rim = [hypot(x - 5, y - 5) > 2.9 for (x, y) in pts]
+            @test mean(in_cell(info)[rim]) > 0.95                # 0.91 and 0.77 up to 0.4.5
+            @test 0.97 < region_area(info.cells) / 9π < 1.0
+        end
+        # Localizations around it are not taken in: 10 times less dense, and a few.
+        for ρ_out in (100.0, 1.0)
+            cell, out = disc(1000.0, 0, 3), disc(ρ_out, 3, 4.9)
+            info = classify_emitters(first.([cell; out]), last.([cell; out]), KdeValleyConfig(); fov_um = _FOV)
+            far = [hypot(x - 5, y - 5) > 3.2 for (x, y) in out]
+            @test mean(in_cell(info)[(length(cell) + 1):end][far]) < 0.01
+            @test mean(in_cell(info)[1:length(cell)]) > 0.99
+        end
+        # Half the peak's density is a limit, not the cutoff: a second cell at 0.4 of it is kept.
+        two = [[(0.5x, 0.5y) for (x, y) in disc(ρ / 4, 0, 4)] for ρ in (1000.0, 400.0)]
+        x = [first.(two[1]); first.(two[2]) .+ 5]; y = [last.(two[1]); last.(two[2])]
+        append!(x, 10 .* rand(rng, 30)); append!(y, 5 .+ 5 .* rand(rng, 30))
+        info = classify_emitters(x, y, KdeValleyConfig(); fov_um = _FOV)
+        n1 = length(two[1])
+        @test length(info.cells) == 2
+        @test mean(in_cell(info)[1:n1]) > 0.95 && mean(in_cell(info)[(n1 + 1):(end - 30)]) > 0.95
+        # A cell that fills the field has no rim: all of it is in the cell.
+        n = 30_000
+        info = classify_emitters(10 .* rand(rng, n), 10 .* rand(rng, n), KdeValleyConfig(); fov_um = _FOV)
+        @test all(in_cell(info))
+        # The cutoff: the left base of the peak, but at most half the density there.
+        base, peak = SMLMClustering.EdgeClassify._kde_leftbase([zeros(100); fill(2.0, 1000)])
+        @test base < peak
+        @test peak ≈ 2 atol = 0.05
+        @test SMLMClustering.EdgeClassify._kde_leftbase(fill(1.5, 10)) == (1.5, 1.5)
+    end
+
+    @testset "eight localizations per molecule" begin
+        # The 5th neighbor is another localization of the same molecule; the 10th is not.
+        @test OuterPolygonConfig().alpha_knn == KdeValleyConfig().alpha_knn == 10
+        rng = Xoshiro(42)
+        x = Float64[]; y = Float64[]
+        for _ in 1:2827
+            r = 3 * sqrt(rand(rng)); t = 2π * rand(rng)
+            append!(x, 5 + r * cos(t) .+ 0.01 .* randn(rng, 8)); append!(y, 5 + r * sin(t) .+ 0.01 .* randn(rng, 8))
+        end
+        for cfg in (OuterPolygonConfig(rho_k_thresh = 20.0), KdeValleyConfig())
+            @test mean(in_cell(classify_emitters(x, y, cfg; fov_um = _FOV))) > 0.98      # 0.14 up to 0.4.5
+        end
+        # One localization per molecule: a bay 1.4 µm wide and 3 µm deep stays open.
+        bay = [(x, y) for (x, y) in zip(x[1:8:end], y[1:8:end]) if x < 5 || abs(y - 5) > 0.7]
+        for cfg in (OuterPolygonConfig(rho_k_thresh = 20.0), KdeValleyConfig())
+            info = classify_emitters(first.(bay), last.(bay), cfg; fov_um = _FOV)
+            @test !any(u -> in_region(u, 5.0, info.cells), 5.8:0.1:8.0)
+            @test mean(in_cell(info)) > 0.95
+        end
+    end
+
+    @testset "a dim cell beside a bright one" begin
+        # Discs of radius 1.5 µm with their centers 5 µm apart, one 12 times dimmer than the other.
+        rng = Xoshiro(43)
+        disc(n, R, cx, cy) = [(cx + r * cos(t), cy + r * sin(t)) for (r, t) in ((R * sqrt(rand(rng)), 2π * rand(rng)) for _ in 1:n)]
+        bright, dim = disc(36_000, 1.5, 2.5, 5.0), disc(3_000, 1.5, 7.5, 5.0)
+        info = classify_emitters(first.([bright; dim]), last.([bright; dim]), OuterPolygonConfig(); fov_um = _FOV)
+        @test length(info.cells) == 2                                    # 1 up to 0.4.5
+        @test mean(in_cell(info)[(length(bright) + 1):end]) > 0.95
+        # A small group beside a cell is still judged by the median of the field, and dropped.
+        filter_ = SMLMClustering.EdgeClassify._relative_core_filter
+        pts = [bright; disc(200, 0.2, 5.0, 5.0)]
+        kept(min_cell_frac) = filter_(first.(pts), last.(pts), collect(eachindex(pts)), 0.6, 0.1, min_cell_frac)
+        @test kept(1 / 3) == eachindex(bright)
+        @test kept(0.0) == eachindex(pts)                                # any group may be a cell
     end
 
 end

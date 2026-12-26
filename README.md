@@ -165,6 +165,10 @@ cfg = MRFDensityClusterConfig(
 )
 ```
 
+A density level means what the estimator measures. The calibration functions default to
+`density_estimator = :knn`, the config to `:voronoi`: state it in both, as above. `cluster`
+warns when they differ.
+
 Lowest regime is treated as background/noise; foreground = regime ≥ 2 is
 fed to connected components. Per-dataset by default — each cell gets its
 own GMM fit, so the algorithm auto-adapts to whatever density scale that
@@ -207,7 +211,7 @@ more gracefully than a low-contrast auto-MRF collapse.
 for elongated patches with widths comparable to the local nearest-neighbor
 distance** (thin fibers, narrow channels). Round 012 result on the
 2× synthetic: kNN closes a 22.5% → 6.5% patch-interior FN-rate gap that
-Voronoi-density leaves open. Bound: kNN ball radius (≈ √(k / π · ρ))
+Voronoi-density leaves open. Bound: kNN ball radius (≈ √(k / (π ρ)))
 must fit inside the structure half-width. For very thin patches drop to
 k = 8–10. Voronoi remains the default for blob-shaped clusters where
 boundary spillage is a non-issue.

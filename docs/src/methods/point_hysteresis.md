@@ -124,7 +124,9 @@ emitter — each violation raises `ArgumentError`.
 using SMLMClustering
 using Statistics   # for `quantile`
 
-# 1. Per-cell density feature → fine log-density + local contrast.
+# 1. Density feature → fine log-density + local contrast. All datasets are taken as one here and
+#    in step 3; for datasets that are different cells, give both configs per_dataset = true and
+#    take the quantile in each dataset.
 (_, info_f) = cluster_statistics(smld,
     LocalContrastFeature(density_k = 200, background_k = 2000))
 contrast = info_f.extras[:contrast_per_emitter]
