@@ -145,17 +145,20 @@ With `per_dataset = true`, a `NaN` group is recorded in
   no localizations, and up to 0.4.5 evenly filled cells side by side read 1.0. Each dataset
   is now measured in the cells it fills: a cell where its density is below a tenth of that
   in the cell with most of its localizations is left out. This also leaves out a cell of
-  the same field that is more than ten times dimmer.
+  the same field that is more than ten times dimmer. A background of about a tenth of the
+  cell's density or more fills the other datasets' cells too, and evenly filled cells then
+  read too high (0.66 to 0.73 in simulated fields with 12 to 20 %): give each dataset its own
+  mask, as below.
 
   It cannot separate cells that **overlap** in coordinates, as when every field has its cell
   in the middle: they become one cell of the joint mask, and evenly filled cells still read
-  too high (0.6 to 1.0 for simulated cells of 6 µm shifted by 1 to 5 µm). Give each field its
+  too high (up to 1.0 for simulated cells of 6 µm shifted by 1 to 5 µm). Give each field its
   own mask:
 
   ```julia
   using SMLMData
   masks = Dict(d => classify_emitters(@filter(smld, dataset == d), KdeValleyConfig())[2].cells
-               for d in 1:smld.n_datasets)
+               for d in unique(e.dataset for e in smld.emitters))
   _, info = cluster_statistics(smld, HopkinsConfig(region = masks))
   ```
 - **Sampling variance.** $H$ is a Monte-Carlo estimate: each call draws random
