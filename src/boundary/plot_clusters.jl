@@ -91,14 +91,6 @@ function _cluster_centers(smld_out, cfg::ClusterPlotConfig)
     return NTuple{2,Float64}[(mean(i -> E[i].x, idx), mean(i -> E[i].y, idx)) for (_, idx) in groups]
 end
 
-# The range (µm) that n_px pixels of SMLMRender's image cover on one axis. The image starts
-# 5 % of the span before the data (the span is at least one pixel) and has whole pixels.
-function _image_range(v, n_px::Int, pixel_um::Float64)
-    lo, hi = extrema(v)
-    start = (lo + hi) / 2 - max(hi - lo, pixel_um) * 0.55
-    return (start, start + n_px * pixel_um)
-end
-
 function _cluster_plot_title(smld, smld_out)
     n_clustered = count(e -> e.id != 0, smld_out.emitters)       # smld_out can lack the noise
     return "Clusters: $n_clustered / $(length(smld.emitters)) localizations clustered"

@@ -344,7 +344,7 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
             pts = disc(ρ, 0, 3)
             info = classify_emitters(first.(pts), last.(pts), KdeValleyConfig(); fov_um = _FOV)
             rim = [hypot(x - 5, y - 5) > 2.9 for (x, y) in pts]
-            @test mean(in_cell(info)[rim]) > 0.95                # 0.91 and 0.77 up to 0.4.5
+            @test mean(in_cell(info)[rim]) > 0.95                # 0.75 and 0.69 up to 0.4.4
             @test 0.97 < region_area(info.cells) / 9π < 1.0
         end
         # Localizations around it are not taken in: 10 times less dense, and a few.
@@ -384,7 +384,7 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
             append!(x, 5 + r * cos(t) .+ 0.01 .* randn(rng, 8)); append!(y, 5 + r * sin(t) .+ 0.01 .* randn(rng, 8))
         end
         for cfg in (OuterPolygonConfig(rho_k_thresh = 20.0), KdeValleyConfig())
-            @test mean(in_cell(classify_emitters(x, y, cfg; fov_um = _FOV))) > 0.98      # 0.14 up to 0.4.5
+            @test mean(in_cell(classify_emitters(x, y, cfg; fov_um = _FOV))) > 0.98      # 0.12 and 0.13 up to 0.4.4
         end
         # One localization per molecule: a bay 1.4 µm wide and 3 µm deep stays open.
         bay = [(x, y) for (x, y) in zip(x[1:8:end], y[1:8:end]) if x < 5 || abs(y - 5) > 0.7]
@@ -401,7 +401,7 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         disc(n, R, cx, cy) = [(cx + r * cos(t), cy + r * sin(t)) for (r, t) in ((R * sqrt(rand(rng)), 2π * rand(rng)) for _ in 1:n)]
         bright, dim = disc(36_000, 1.5, 2.5, 5.0), disc(3_000, 1.5, 7.5, 5.0)
         info = classify_emitters(first.([bright; dim]), last.([bright; dim]), OuterPolygonConfig(); fov_um = _FOV)
-        @test length(info.cells) == 2                                    # 1 up to 0.4.5
+        @test length(info.cells) == 2                                    # 1 up to 0.4.4
         @test mean(in_cell(info)[(length(bright) + 1):end]) > 0.95
         # A small group beside a cell is still judged by the median of the field, and dropped.
         filter_ = SMLMClustering.EdgeClassify._relative_core_filter

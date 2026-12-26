@@ -137,12 +137,12 @@ With `per_dataset = true`, a `NaN` group is recorded in
   _, info = cluster_statistics(smld_out, HopkinsConfig(region = :metadata))
   ```
 
-  Up to 0.4.5 the region held only the reference points, and a real point could be drawn
+  Up to 0.4.4 the region held only the reference points, and a real point could be drawn
   outside it: 1 % of localizations around a simulated uniform cell brought $H$ down from
   0.50 to 0.35, and 5 % to 0.27.
 - **Several datasets and one mask.** `classify_emitters` makes one mask from all datasets.
   When they are different fields, it also has the cells of the others, where a dataset has
-  no localizations, and up to 0.4.5 evenly filled cells side by side read 1.0. Each dataset
+  no localizations, and up to 0.4.4 evenly filled cells side by side read 1.0. Each dataset
   is now measured in the cells it fills: a cell where its density is below a tenth of that
   in the cell with most of its localizations is left out. This also leaves out a cell of
   the same field that is more than ten times dimmer. A background of about a tenth of the

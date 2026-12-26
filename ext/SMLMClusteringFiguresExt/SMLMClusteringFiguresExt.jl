@@ -151,12 +151,14 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
     strategy = cfg.render_strategy === nothing ? GaussianRender() : cfg.render_strategy
 
     # ── 1. Render the Gaussian background image ───────────────────────────────
-    # render() in pixel_size mode derives data bounds from emitter positions
-    # and adds a 5 % margin on each side (SMLMRender default).
+    # The target is the data's bounds with a 5 % margin on each side (SMLMRender's rule). It
+    # is made here and not in render(), so that the image is drawn on exactly the range that
+    # the outlines are drawn on.
     shown = SMLMClustering._plotted(smld, smld_out, cfg)
+    target = create_target_from_smld(shown; pixel_size = cfg.pixel_size_nm)
     (bg_img, _) = render(shown, RenderConfig(
         strategy        = strategy,
-        pixel_size      = cfg.pixel_size_nm,
+        target          = target,
         colormap        = cfg.colormap,
         scalebar        = cfg.scalebar,
         scalebar_length = cfg.scalebar_length,
@@ -165,9 +167,10 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
     ))
 
     # ── 2. Physical range of the image ────────────────────────────────────────
-    px = cfg.pixel_size_nm / 1000
-    x_range = SMLMClustering._image_range([e.x for e in shown.emitters], size(bg_img, 2), px)
-    y_range = SMLMClustering._image_range([e.y for e in shown.emitters], size(bg_img, 1), px)
+    # From the start of the target's range, whole pixels.
+    covered(start, n_px) = (start, start + n_px * target.pixel_size / 1000)
+    x_range = covered(target.x_range[1], size(bg_img, 2))
+    y_range = covered(target.y_range[1], size(bg_img, 1))
 
     # ── 3. Assemble the figure ────────────────────────────────────────────────
     fig = Figure(size = cfg.figure_size)

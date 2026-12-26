@@ -200,7 +200,7 @@ rules are stated once, in the [`calibrate_regime_thresholds`](@ref) docstring.
 **State the density estimator in both.** A level means what the estimator measures. The
 calibration functions default to `density_estimator = :knn` and the config to `:voronoi`, so
 the two defaults do not belong together, and `cluster` warns when the density was measured in
-another way (up to 0.4.5 it did not). It also warns when several datasets were taken as one in only
+another way (up to 0.4.4 it did not). It also warns when several datasets were taken as one in only
 one of the two. In six simulated fields with 20 patches 6 times denser than the background,
 levels learned with the default of the calibration gave 73 to 93 clusters with the default of
 the config. With `:voronoi` in both there were 51 to 64, and with `:knn` in both 14 to 19 (some
@@ -265,7 +265,7 @@ five discs 2 times denser than a background of 300 µm⁻², 34% of the localiza
 regime, and 91% do now; at a ratio of 1.5 with twelve discs, 60% and 81%; from a ratio of 3 on,
 the two differ by at most 0.2 percentage points for discs away from the border. In a square field
 turned by 45 degrees that correction gains nothing. There 55 to 77% are right at a ratio of 2 (eight
-simulated fields with discs of 0.5 µm radius); up to 0.4.5, when the sparsest localizations could get the densest regime, 27 to 72%.
+simulated fields with discs of 0.5 µm radius).
 
 **kNN vs Voronoi-GMM.** The Voronoi default preserves backward compatibility
 and is the right estimator for blob-shaped clusters. For thin elongated
@@ -335,7 +335,7 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   functions raise an error. The variance counts as collapsed when that of every component
   has, as with a few localizations on a grid, which have exactly the same densities.
 - **Localizations much sparser than the background** get the lowest regime, unless a denser one
-  wins at every density. Up to 0.4.5 the
+  wins at every density. Up to 0.4.4 the
   soft models (the automatic fit and `regime_gaussians`) could give them the highest one: in a
   simulated cell of 150 µm⁻² with 40 clusters and 3 µm⁻² around it, all of those around it,
   which then joined clusters.
@@ -343,8 +343,8 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   `calibrate_regime_thresholds` compute the densities in each dataset by itself, as `cluster`
   does by default, and fit one model to all of them. For a config with `per_dataset=false` pass
   `per_dataset=false` here too: the densities of datasets that overlap in space then add up.
-  (Up to 0.4.5 they always did, and thresholds learned from two datasets of one field with kNN
-  densities found 43 to 47 % of the localizations in simulated patches 4 times denser than the
+  (Up to 0.4.4 they always did, and thresholds learned from two datasets of one field with kNN
+  densities found 35 to 38 % of the localizations in simulated patches 4 times denser than the
   background, against 98 to 99 % now.)
 - **Local MAP inference.** ICM is local MAP, not a global optimizer; pathological
   low-contrast data without a representative calibration ROI can still be

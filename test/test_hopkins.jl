@@ -70,7 +70,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         keep(region) = [p for p in mixed if in_region(p[1], p[2], region)]
         cell = [CellPolygon(ring(3.0))]
         for region in (ring(3.0), cell)
-            @test 0.45 < H(mixed; region) < 0.55                 # 0.31 up to 0.4.5
+            @test 0.45 < H(mixed; region) < 0.55                 # 0.31 up to 0.4.4
             @test H(mixed; region) == H(keep(cell); region)
         end
         # Localizations on the outline belong to the cell, as in classify_emitters.
@@ -112,7 +112,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         pts = [disc(8000, 5.0, 1); disc(8000, 14.0, 2); disc(400, 14.0, 1); disc(400, 5.0, 2)]
         smld, info = classify_emitters(_make_2d_smld(pts; n_datasets = 2), OuterPolygonConfig())
         @test length(info.cells) == 2
-        @test even(H(smld; region = :metadata))                  # both 1.0 up to 0.4.5 without the few
+        @test even(H(smld; region = :metadata))                  # both 1.0 up to 0.4.4 without the few
         @test even(H(smld; region = info.cells))
         # Also after the other field is taken out.
         @test even(H(@filter(smld, dataset == 1); region = :metadata)[1])
@@ -141,7 +141,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         cfg(; kw...) = HopkinsConfig(; n_samples = 100, random_repeats = 10, seed = 1, kw...)
         _, info = cluster_statistics(smld, cfg())
         h = info.extras[:hopkins_per_dataset]
-        @test length(h) == 4                                             # 2 up to 0.4.5
+        @test length(h) == 4                                             # 2 up to 0.4.4
         @test 0.4 < h[1] < 0.6 && h[3] > 0.95 && isnan(h[2]) && isnan(h[4])
         @test info.statistic == (h[1] + h[3]) / 2
         # A dataset without localizations needs no region.

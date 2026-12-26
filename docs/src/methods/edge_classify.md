@@ -80,7 +80,7 @@ only *remove* triangles from the local shape, never add bridges. Setting
     into specks, without an error; an outline much smaller than the cell is the sign. The share
     of a simulated cell of 100 molecules per µm² that is kept, with 10 nm precision:
 
-    | localizations per molecule | `alpha_knn = 5` (default up to 0.4.5) | 10 (default) | 25 |
+    | localizations per molecule | `alpha_knn = 5` (default up to 0.4.4) | 10 (default) | 25 |
     |---|---|---|---|
     | exactly 8 | 14 to 38 % | 99 to 100 % | 99 to 100 % |
     | 11 on average | 87 to 96 % | 99 to 100 % | 99 to 100 % |
@@ -218,7 +218,7 @@ what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then
     (`filter_roi` of SMLMData), or use `OuterPolygonConfig`, which has an absolute limit:
     there a cell 9 times dimmer keeps 99 % of its localizations when it lies more than
     `core_radius_nm` (600 nm) from the bright one and has about twice the density `rho_k_thresh`.
-    Closer cells are judged together and a quarter to a third of it is lost, as up to 0.4.5;
+    Closer cells are judged together and a quarter to a third of it is lost;
     `core_frac = 0` keeps it there too (1 to 2 % lost).
 
 !!! warning "Surroundings that are not much less dense than the cell"
@@ -232,7 +232,7 @@ what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then
     | 100 molecules per µm², 10 localizations each on average | 98 % | 92 to 97 % | 76 to 89 % | 22 to 42 % | 1 to 2 % |
 
     The few percent lie within about 0.2 µm of the edge. At 300 molecules per µm², 5 times less
-    dense is enough. With `alpha_knn = 5`, the default up to 0.4.5, the second row reads 4 to 16 %
+    dense is enough. With `alpha_knn = 5`, the default up to 0.4.4, the second row reads 4 to 16 %
     at 5 times and 4 to 8 % at 10 times, but parts of the cell are lost. Raising `core_frac` to
     0.5 keeps such surroundings out (3 to 6 % at 5 times, 1 to 3 % at 10 times), at the price of a
     dim side of the cell: where a cell gets 5 times less dense from one side to the other, half of
