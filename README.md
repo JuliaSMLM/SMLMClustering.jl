@@ -73,15 +73,15 @@ Good default choice: scales to large datasets, no O(n²) memory, works in 2D and
 
 ### Voronoi
 
-Density clustering via Voronoi tessellation. The idea is that of SR-Tesseler
-([Levet et al., Nat. Methods 2015](https://doi.org/10.1038/nmeth.3579)); the rule is not:
-SR-Tesseler takes the density over a cell and its neighbors, this backend over the cell
-alone, and the clusters differ.
-A localization is "dense" when its Voronoi cell area is smaller than
-`mean_area / density_factor`; dense points whose cells share a side form clusters.
+Density clustering via Voronoi tessellation. A localization is "dense" when its Voronoi
+cell area is smaller than `mean_area / density_factor`; dense points whose cells share a side
+form clusters. With `rule = :sr_tesseler` the rule of SR-Tesseler
+([Levet et al., Nat. Methods 2015](https://doi.org/10.1038/nmeth.3579)) is used instead: it
+takes the density over a cell and its neighbors, and the clusters differ.
 
 ```julia
 cfg = VoronoiConfig(
+    rule            = :cell, # or :sr_tesseler
     density_factor  = 2.0,   # density threshold multiplier
     min_points      = 5,     # minimum cluster size
     per_dataset     = true,

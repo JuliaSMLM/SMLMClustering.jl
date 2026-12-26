@@ -225,22 +225,27 @@ MRFDensityClusterConfig(graph_kind = :knn, graph_k = 12, smoothness_lambda = 0.5
 ### `VoronoiConfig <: AbstractClusterConfig`
 
 **Source:** `src/backends/voronoi.jl`
-**Algorithm:** density clustering by the area of each point's own Voronoi cell
+**Algorithm:** density clustering by the areas of Voronoi cells, with two rules:
+- `:cell` (default): a point is dense when its own cell is smaller than the mean cell area
+  over `density_factor`; dense points whose cells share a side form clusters
+- `:sr_tesseler`, the rule of SR-Tesseler (Levet et al., Nat. Methods 2015): the density is
+  taken over a cell and its neighbors, and Delaunay triangles with three dense corners form a
+  cluster when they share a side; the clusters differ from those of `:cell`
+
 **Library:** DelaunayTriangulation.jl
-**Related:** SR-Tesseler (Levet et al., Nat. Methods 2015), which takes the density over a
-cell and its neighbors; the clusters differ
 
 **Fields:**
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `density_factor` | `Float64` | `2.0` | Density threshold multiplier (dense ⟺ area < mean/factor) |
+| `rule` | `Symbol` | `:cell` | `:cell` or `:sr_tesseler` |
+| `density_factor` | `Float64` | `2.0` | Density threshold multiplier (dense ⟺ density > factor × mean density) |
 | `min_points` | `Int` | `5` | Minimum cluster size |
 | `use_3d` | `Bool` | `false` | **Must be `false`** — 3D not supported |
 | `per_dataset` | `Bool` | `true` | Per-dataset namespacing |
 | `remove_unclustered` | `Bool` | `false` | Drop noise emitters |
 
-**Validation:** `density_factor > 0`, `min_points >= 1`, `use_3d == false` (raises
+**Validation:** `rule in (:cell, :sr_tesseler)`, `density_factor > 0`, `min_points >= 1`, `use_3d == false` (raises
 `ArgumentError` otherwise).
 
 **Supports 3D:** no. `use_3d = true` raises `ArgumentError` directing users to
@@ -258,6 +263,7 @@ smaller-than-true cell areas, which can slightly bias mean-area estimates on sma
 ```julia
 VoronoiConfig()
 VoronoiConfig(density_factor=3.0, min_points=10)
+VoronoiConfig(rule=:sr_tesseler)
 ```
 
 ---
