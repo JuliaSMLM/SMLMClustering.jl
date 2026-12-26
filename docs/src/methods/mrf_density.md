@@ -303,11 +303,13 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   4241 localizations without clusters, 5 stray ones around it made 97% of the cell one
   cluster. Keep the localizations of the cell first: those with [`in_cell`](@ref) from
   `classify_emitters(smld, KdeValleyConfig())` had no cluster above 1.1% of the cell in four
-  such simulations.
+  such simulations. This holds for the default `:voronoi`. With `density_estimator = :knn` the
+  edge of a round cell is taken for the background, also without strays, because only the
+  bounding box is known: an evenly filled cell then comes out as one cluster of 80 to 95% of it.
 - **Clusters on the edge of the field.** With few localizations between them, clusters
   along a straight border can still get one label: of 100 simulated pairs of neighbors 1.2 µm apart
-  on the border, 12 were joined with a background of 3 µm⁻² and none with 0.5, 1 or 10 µm⁻²
-  (up to 0.4.4 nearly all were).
+  on the border, up to about 20 were joined with a background of 0.5 to 3 µm⁻², depending on how
+  many clusters the field held, and none with 10 µm⁻² (up to 0.4.4 nearly all were).
 - **2D only.** `use_3d=true` raises `ArgumentError` (DelaunayTriangulation.jl
   provides no 3D Voronoi). Use `DBSCANConfig` or `HierarchicalConfig` for 3D.
 - **Groups with fewer than 3 points** are tagged all-noise (too small to

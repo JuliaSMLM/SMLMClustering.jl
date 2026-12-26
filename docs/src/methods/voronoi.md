@@ -93,7 +93,7 @@ other settings.
   long thin triangles there, whose corners can lie in two clusters. Of 100 pairs of neighbors
   1.2 µm apart on the border, each of 60 points with a standard deviation of 30 nm, 80 to 89 got
   one label at a background of 0.5 to 10 points per µm², 64 at 50 and 20 at 200; with
-  `rule = :cell` at most 10. Clusters 1 µm inside the border
+  `rule = :cell` at most 10 in the same fields, which hold 101 clusters each. Clusters 1 µm inside the border
   were kept apart with both rules, up to 3 pairs of 100 at the two sparsest backgrounds. The
   joining is part of the rule of SR-Tesseler, so it is kept.
 
@@ -193,8 +193,11 @@ given `id` only identifies a unique cluster together with its `dataset`.
   for SMLM datasets with thousands of localizations the effect is second-order.
 - **Clusters on the edge of the field.** With `rule = :cell` and few localizations between them,
   clusters along a straight border can still get one label, because cells cut by the border are
-  small and count as dense: of 100 simulated pairs of neighbors 1.2 µm apart on the border, 10, 8, 4
-  and 0 were joined with a background of 0.5, 1, 3 and 10 µm⁻² (up to 0.4.4 nearly all were).
+  small and count as dense. It depends on the background and on how many clusters the field
+  holds: of 100 simulated pairs of neighbors 1.2 µm apart on the border, none to one were joined
+  with a background of 10 µm⁻². With 0.5 to 1 µm⁻² 46 to 62 were when a field of 10×10 µm held
+  only the pair, and at most 10 in fields with 20 or more clusters per 100 µm² (up to 0.4.4
+  nearly all were).
   With `rule = :sr_tesseler` most are, see above.
 - **Points without clusters still give small ones.** Cell areas of evenly spread random
   points vary, and some small cells touch by chance. With the defaults, about 5% of such

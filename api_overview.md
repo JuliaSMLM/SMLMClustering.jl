@@ -537,7 +537,7 @@ Abstract supertype; each strategy is a concrete subtype dispatched as a
 | `core_frac` | `Float64` | 0.10 | relative-density gate: drop points below this fraction of the median neighbor count of their cell (`0` disables) |
 | `core_radius_nm` | `Float64` | 600 | neighborhood radius of that gate (nm) |
 | `alpha_adaptive` | `Bool` | `true` | alpha per triangle from the local point spacing |
-| `alpha_knn` | `Int` | 10 | neighbor count for the local spacing; should exceed the localizations per molecule |
+| `alpha_knn` | `Int` | 10 | neighbor count for the local spacing; at least the localizations per molecule |
 | `alpha_scale` | `Float64` | 2.0 | multiplier on the local spacing and on its median over the gated localizations |
 | `keep_internal` | `Bool` | `false` | keep internal holes (else solid cells) |
 | `min_cell_frac` | `Float64` | 1/3 | drop cells smaller than this fraction of the largest |

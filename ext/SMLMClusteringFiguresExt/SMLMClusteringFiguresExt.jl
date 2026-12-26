@@ -151,11 +151,12 @@ function SMLMClustering.plot_clusters(smld     :: BasicSMLD,
     strategy = cfg.render_strategy === nothing ? GaussianRender() : cfg.render_strategy
 
     # ── 1. Render the Gaussian background image ───────────────────────────────
-    # The target is the data's bounds with a 5 % margin on each side (SMLMRender's rule). It
-    # is made here and not in render(), so that the image is drawn on exactly the range that
-    # the outlines are drawn on.
+    # The target holds the data with SMLMRender's margins. It is made here and not in
+    # render(), so that the outlines are drawn on exactly the range of the image. From 0.4.8
+    # SMLMRender takes the strategy too and shows data narrower than one drawn localization whole.
     shown = SMLMClustering._plotted(smld, smld_out, cfg)
-    target = create_target_from_smld(shown; pixel_size = cfg.pixel_size_nm)
+    drawn = hasmethod(create_target_from_smld, Tuple{typeof(shown)}, (:pixel_size, :strategy)) ? (; strategy) : (;)
+    target = create_target_from_smld(shown; pixel_size = cfg.pixel_size_nm, drawn...)
     (bg_img, _) = render(shown, RenderConfig(
         strategy        = strategy,
         target          = target,

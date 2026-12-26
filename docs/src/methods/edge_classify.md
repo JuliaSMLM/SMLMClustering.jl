@@ -74,11 +74,12 @@ only *remove* triangles from the local shape, never add bridges. Setting
 `alpha_adaptive = false` uses a single fixed α = `alpha_nm`.
 
 !!! warning "Many localizations per molecule"
-    `alpha_knn` should exceed the number of localizations per molecule. When most molecules
+    `alpha_knn` should be at least the number of localizations per molecule. When most molecules
     have more, the distance to that neighbor is the localization precision and not the
     spacing of molecules, the triangles between molecules are dropped, and the mask can break
     into specks, without an error; an outline much smaller than the cell is the sign. The share
-    of a simulated cell of 100 molecules per µm² that is kept, with 10 nm precision:
+    of a simulated cell of 100 molecules per µm² that is kept, with 10 nm precision (all columns
+    with this version):
 
     | localizations per molecule | `alpha_knn = 5` (default up to 0.4.4) | 10 (default) | 25 |
     |---|---|---|---|
@@ -140,7 +141,7 @@ Fixed multi-K k-NN density gate → multi-scale alpha-shape mask → point-in-re
 | `core_frac` | 0.10 | — | relative-density gate: drop < frac × the cell's median (`0` disables) |
 | `core_radius_nm` | 600 | nm | relative-gate neighborhood radius |
 | `alpha_adaptive` | `true` | — | multi-scale α (local carver ∩ per-cell envelope) |
-| `alpha_knn` | 10 | — | k for the adaptive-α length scale; should exceed the localizations per molecule |
+| `alpha_knn` | 10 | — | k for the adaptive-α length scale; at least the localizations per molecule |
 | `alpha_scale` | 2.0 | — | ×local k-NN (carver) and ×cell-median (envelope) |
 | `keep_internal` | `false` | — | keep internal holes (else solid cells) |
 | `min_cell_frac` | 1/3 | — | drop cells < frac × largest (`0` keeps all) |
@@ -232,8 +233,9 @@ what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then
     | 100 molecules per µm², 10 localizations each on average | 98 % | 92 to 97 % | 76 to 89 % | 22 to 42 % | 1 to 2 % |
 
     The few percent lie within about 0.2 µm of the edge. At 300 molecules per µm², 5 times less
-    dense is enough. With `alpha_knn = 5`, the default up to 0.4.4, the second row reads 4 to 16 %
-    at 5 times and 4 to 8 % at 10 times, but parts of the cell are lost. Raising `core_frac` to
+    dense is enough. With `alpha_knn = 5` the second row reads 4 to 16 % at 5 times and 4 to 8 %
+    at 10 times, but parts of the cell are lost. (0.4.4 took in at most 3 % from 3 times on, and
+    kept 22 to 70 % of such a cell.) Raising `core_frac` to
     0.5 keeps such surroundings out (3 to 6 % at 5 times, 1 to 3 % at 10 times), at the price of a
     dim side of the cell: where a cell gets 5 times less dense from one side to the other, half of
     the localizations in its dim quarter are then lost.

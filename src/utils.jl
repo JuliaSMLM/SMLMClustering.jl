@@ -89,9 +89,8 @@ function _pairwise_distances(X::Matrix{Float64})
 end
 
 # Group emitter indices by dataset: group d holds dataset d, for every d in 1:n_datasets (the
-# numbers SMLMData gives them), and
-# is empty when the dataset has no emitters, so that a vector with one entry per group can be
-# read by dataset number. When per_dataset=false, returns a single all-indices group so
+# numbers SMLMData gives them), and is empty when the dataset has no emitters, so that a
+# vector with one entry per group can be read by dataset number. When per_dataset=false, returns a single all-indices group so
 # downstream code can always iterate `for idxs in groups`.
 function _group_by_dataset(smld::SMLMData.BasicSMLD, per_dataset::Bool)
     n = length(smld.emitters)
