@@ -171,8 +171,10 @@ smld3, info3 = cluster(smld, cfg3)
 
   Both are flat vectors of length `n_clusters` in cluster-id order, **concatenated
   across datasets** in `per_dataset` order — i.e. the first `n_clusters` of dataset 1,
-  then dataset 2, and so on, matching `cluster_sizes`. Higher persistence ⇒ a cluster
-  that survives over a wider density range and is the more trustworthy structure.
+  then dataset 2, and so on, matching `cluster_sizes`. The persistence adds up, over the points
+  of a cluster, the range of $\lambda$ that each stayed in it, so it grows with the number of
+  points too. To rank clusters of different size by how long they survive, divide it by the
+  size: a cluster of 100 points over a range of 2 µm⁻¹ has 200, one of 10 points over 10 µm⁻¹ has 100.
 
 ## Notes & caveats
 

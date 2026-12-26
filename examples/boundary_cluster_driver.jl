@@ -85,6 +85,16 @@ function print_stat(name::AbstractString, values::AbstractVector{<:Real},
     end
 end
 
+# The same for distances to the nearest neighbor, with their standard deviation: two that are
+# nearest to each other share one distance, so n of them are not n independent values and a
+# standard error from n would be too small.
+function print_spread(name::AbstractString, values::AbstractVector{<:Real}, units::AbstractString)
+    valid = filter(!isnan, values)
+    println(name, ": ", isempty(valid) ? "no valid values" :
+            "$(round(mean(valid), digits = 4)) $units, standard deviation " *
+            "$(round(std(valid), digits = 4)) $units  (n = $(length(valid)))")
+end
+
 function main()
     opts = _parse_args(ARGS)
     raw  = opts["params"] === nothing ? _DEFAULT_PARAMS : TOML.parsefile(opts["params"])
@@ -126,9 +136,10 @@ function main()
 
     println()
     println("date_time: ", date_time)
-    println("Number of input points: ", sinfo.n_locs_in)
-    println("Number of clustered points: ", sinfo.n_clustered)
-    println("Number of unclustered points: ", sinfo.n_noise)
+    # From the clustering: with remove_unclustered the statistics no longer see the others.
+    println("Number of input points: ", info_dbscan.n_locs_in)
+    println("Number of clustered points: ", info_dbscan.n_clustered)
+    println("Number of unclustered points: ", info_dbscan.n_noise)
     println("Clustering algorithm: ", sinfo.algorithm)
     println("Shrink factor: ", sinfo.shrink)
     println("Number of clusters: ", sinfo.n_clusters)
@@ -148,14 +159,14 @@ function main()
     print_stat("Points per area", sinfo.n_pts_per_area, "1/μm²")
     print_stat("Sigma (per axis, about the center)", sinfo.sigma_actual, "μm")
     print_stat("Cluster width", sinfo.cluster_width, "μm")
-    print_stat("Min center-to-center distance", sinfo.min_c2c_dists, "μm")
+    print_spread("Min center-to-center distance", sinfo.min_c2c_dists, "μm")
     println("Min center-to-center distance (overall): ",
             isnan(sinfo.min_c2c_dist) ? "NaN" : round(sinfo.min_c2c_dist, digits = 4), " μm")
-    print_stat("Min edge-to-edge distance", sinfo.min_e2e_dists, "μm")
+    print_spread("Min edge-to-edge distance", sinfo.min_e2e_dists, "μm")
     println("Min edge-to-edge distance (overall): ",
             isnan(sinfo.min_e2e_dist) ? "NaN" : round(sinfo.min_e2e_dist, digits = 4), " μm")
-    print_stat("Nearest-neighbor distance (within cluster)",
-               reduce(vcat, sinfo.nn_within_clusters; init = Float64[]), "μm")
+    print_spread("Nearest-neighbor distance (within cluster)",
+                 reduce(vcat, sinfo.nn_within_clusters; init = Float64[]), "μm")
     println("Elapsed time: ", round(sinfo.elapsed_s * 1e3, digits = 1), " ms")
 
     if plotting
