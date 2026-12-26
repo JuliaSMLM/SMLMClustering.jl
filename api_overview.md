@@ -528,7 +528,7 @@ Abstract supertype; each strategy is a concrete subtype dispatched as a
 | `alpha_nm` | `Float64` | 300 (kde: 600) | floor of the cap on the alpha-shape circumradius; the fixed alpha when `alpha_adaptive=false` (nm) |
 | `membrane_nm` | `Float64` | 100 | membrane band width (nm) |
 | `fov_trunc_tol_nm` | `Float64` | 150 | FOV-truncation tolerance (nm) |
-| `core_frac` | `Float64` | 0.10 | relative-density gate: drop points below this fraction of the median neighbor count (`0` disables) |
+| `core_frac` | `Float64` | 0.10 | relative-density gate: drop points below this fraction of the median neighbor count of their cell (`0` disables) |
 | `core_radius_nm` | `Float64` | 600 | neighborhood radius of that gate (nm) |
 | `alpha_adaptive` | `Bool` | `true` | alpha per triangle from the local point spacing |
 | `alpha_knn` | `Int` | 10 | neighbor count for the local spacing; should exceed the localizations per molecule |

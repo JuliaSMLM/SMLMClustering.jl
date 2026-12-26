@@ -216,8 +216,10 @@ what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then
     other was kept, one 2 times dimmer lost up to a fifth of its localizations, and one 3 times
     dimmer was `:outside` altogether. Cut such a field into one part for each cell
     (`filter_roi` of SMLMData), or use `OuterPolygonConfig`, which has an absolute limit:
-    there cells up to 9 times dimmer keep 99 % of their localizations, as long as they have about
-    twice the density `rho_k_thresh`.
+    there a cell 9 times dimmer keeps 99 % of its localizations when it lies more than
+    `core_radius_nm` (600 nm) from the bright one and has about twice the density `rho_k_thresh`.
+    Closer cells are judged together and a quarter to a third of it is lost, as up to 0.4.5;
+    `core_frac = 0` keeps it there too (1 to 2 % lost).
 
 !!! warning "Surroundings that are not much less dense than the cell"
     The outline can take in the surroundings, and an outline much larger than the cell is the

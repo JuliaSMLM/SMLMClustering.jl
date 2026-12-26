@@ -142,7 +142,7 @@ HDBSCAN-style metadata stamped onto `smld_out.metadata`:
   in original emitter order. Values: 0 (ungroupable / group too small),
   1 (lowest density / background), ..., `n_regimes` (highest density).
 - `metadata["mrf_lambda_used"]::Vector{Float64}`: per-group λ used; with `per_dataset`,
-  entry `d` belongs to dataset `d` (`NaN` for one without localizations), also below.
+  entry `d` belongs to dataset `d` of `1:n_datasets` (`NaN` for one without localizations), also below.
 - `metadata["mrf_regime_means"]::Vector{Vector{Float64}}`: per-group Gaussian
   component means (sorted ascending) in log-density space; vector of `NaN`s
   when hard `regime_thresholds` were provided.
@@ -284,11 +284,13 @@ function _gmm_em_1d(x::Vector{Float64}, k::Int;
     return (means = μ, vars = σ2, weights = w)
 end
 
-# The fit of the density regimes, or `nothing`: a component that collapsed on equal densities,
-# as localizations on a grid have, is no regime.
+# The fit of the density regimes, or `nothing`: when every component collapsed on one density,
+# as with a few localizations on a grid, there is no spread to tell regimes from. One of
+# several can collapse in a good fit: with kNN densities two localizations that are each
+# other's k-th neighbor have exactly the same density.
 function _fit_regimes(log_rho::Vector{Float64}, n_regimes::Int)
     fit = _gmm_em_1d(log_rho, n_regimes)
-    return fit === nothing || any(<=(_VAR_FLOOR), fit.vars) ? nothing : fit
+    return fit === nothing || all(<=(_VAR_FLOOR), fit.vars) ? nothing : fit
 end
 
 # ----------------------------------------------------------------------------
@@ -578,30 +580,36 @@ function _log_density_values(smld::SMLMData.BasicSMLD,
     return log_rho
 end
 
-# The thresholds of a calibration, with the settings the densities were measured with.
+# How densities were measured: what must agree between a calibration and the clustering that
+# uses its levels. density_k is 0 for Voronoi cells, which have none. n_added is the number of
+# datasets taken as one, whose densities add up where they overlap; 1 with per_dataset.
+function _measured(smld::SMLMData.BasicSMLD, density_estimator::Symbol, density_k::Int, per_dataset::Bool)
+    n_added = per_dataset ? 1 : length(unique(e.dataset for e in smld.emitters))
+    return (; density_estimator, density_k = density_estimator === :knn ? density_k : 0, n_added)
+end
+
+# The thresholds of a calibration, with the way the densities were measured.
 struct RegimeThresholds <: AbstractVector{Float64}
     values::Vector{Float64}
-    measured::@NamedTuple{density_estimator::Symbol, density_k::Int, per_dataset::Bool}
+    measured::@NamedTuple{density_estimator::Symbol, density_k::Int, n_added::Int}
 end
 Base.size(t::RegimeThresholds) = size(t.values)
 Base.getindex(t::RegimeThresholds, i::Int) = t.values[i]
+Base.setindex!(t::RegimeThresholds, v, i::Int) = (t.values[i] = v; t)
 Base.IndexStyle(::Type{RegimeThresholds}) = IndexLinear()
 
 # Warn when calibrated levels (thresholds or Gaussians) were measured in another way than cfg
-# measures. density_k counts only for :knn, and per_dataset only with several datasets.
-function _warn_other_density(levels, cfg::MRFDensityClusterConfig, n_datasets::Int)
+# measures this SMLD. Levels without `measured` are the user's own.
+function _warn_other_density(levels, cfg::MRFDensityClusterConfig, smld::SMLMData.BasicSMLD)
     hasproperty(levels, :measured) || return nothing
-    m = levels.measured
-    knn, several = cfg.density_estimator === :knn, n_datasets > 1
-    if m.density_estimator !== cfg.density_estimator || (knn && m.density_k != cfg.density_k) ||
-       (several && m.per_dataset != cfg.per_dataset)
-        @warn "MRFDensityClusterConfig: the density levels were calibrated with " *
-              "density_estimator = :$(m.density_estimator), density_k = $(m.density_k), " *
-              "per_dataset = $(m.per_dataset), and this config measures the density with " *
-              "density_estimator = :$(cfg.density_estimator), density_k = $(cfg.density_k), " *
-              "per_dataset = $(cfg.per_dataset). The same level then stands for another density. " *
-              "Give the calibration and the config the same three settings."
-    end
+    here = _measured(smld, cfg.density_estimator, cfg.density_k, cfg.per_dataset)
+    levels.measured == here && return nothing
+    say(m) = (m.density_estimator === :knn ? "the $(m.density_k) nearest neighbors (:knn)" : "Voronoi cells (:voronoi)") *
+             (m.n_added == 1 ? ", each dataset by itself" : ", $(m.n_added) datasets taken as one")
+    @warn "MRFDensityClusterConfig: the density levels were calibrated with $(say(levels.measured)), " *
+          "and this clustering measures the density with $(say(here)). The same level then stands for " *
+          "another density. Give the calibration and the config the same density_estimator, density_k " *
+          "and per_dataset."
     return nothing
 end
 
@@ -637,8 +645,8 @@ end
 
 Fit a calibrated soft Gaussian emission model in log-density space. The
 returned named tuple has fields `(means, vars, weights, measured)` and can be passed
-directly to `MRFDensityClusterConfig(regime_gaussians = ...)`. `measured` holds the
-settings of the density; give the config the same ones, `cluster` warns otherwise. The
+directly to `MRFDensityClusterConfig(regime_gaussians = ...)`. `measured` says how the
+density was measured; give the config the same settings, `cluster` warns otherwise. The
 config's own default is `density_estimator = :voronoi`, the calibration's `:knn`.
 
 Unlike `regime_thresholds`, this preserves soft unary costs:
@@ -688,7 +696,7 @@ function calibrate_regime_gaussians(smld::SMLMData.BasicSMLD;
     return (means = collect(fit.means),
             vars = collect(fit.vars),
             weights = collect(fit.weights),
-            measured = (; density_estimator, density_k, per_dataset))
+            measured = _measured(smld, density_estimator, density_k, per_dataset))
 end
 
 """
@@ -781,8 +789,9 @@ rule; with equal variances they are exactly the Bayes classifier.
 # Returns
 A vector of `Float64` of length `n_regimes - 1`, sorted ascending; an end regime
 that never wins makes a threshold `-Inf` or `Inf`. Pass directly to
-`MRFDensityClusterConfig(regime_thresholds = ...)`; `collect` makes it a plain `Vector`
-without the settings of the density. If any regime is empty, a
+`MRFDensityClusterConfig(regime_thresholds = ...)`. The settings of the density stay with it
+when a threshold is changed in place (`t[1] += 0.1`); `t .+ 0.1` and `collect(t)` make a plain
+`Vector` without them, for which `cluster` cannot warn. If any regime is empty, a
 warning names it: with `n_regimes = 2`, a threshold of `Inf` puts every emitter in
 the lower regime and `-Inf` puts every emitter in the upper one.
 
@@ -1134,11 +1143,11 @@ function cluster(smld::SMLMData.BasicSMLD, cfg::MRFDensityClusterConfig)
             throw(ArgumentError("MRFDensityClusterConfig.regime_thresholds must not be NaN (got $ts)"))
         issorted(ts) ||
             throw(ArgumentError("MRFDensityClusterConfig.regime_thresholds must be sorted ascending (got $ts)"))
-        _warn_other_density(ts, cfg, smld.n_datasets)
+        _warn_other_density(ts, cfg, smld)
     end
     validated_regime_gaussians = cfg.regime_gaussians === nothing ? nothing :
         _validate_regime_gaussians(cfg.regime_gaussians, cfg.n_regimes, "MRFDensityClusterConfig")
-    cfg.regime_gaussians === nothing || _warn_other_density(cfg.regime_gaussians, cfg, smld.n_datasets)
+    cfg.regime_gaussians === nothing || _warn_other_density(cfg.regime_gaussians, cfg, smld)
 
     # Per-emitter regime, in original emitter order. 0 = ungroupable.
     regime_per_emitter = zeros(Int, n_in)

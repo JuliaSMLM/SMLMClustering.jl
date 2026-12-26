@@ -768,7 +768,9 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
             # The datasets taken as one give what the same points in one dataset give.
             one = _make_2d_smld([(x, y, 1) for (x, y, _) in pts])
             pooled = calibrate_regime_gaussians(smld; cal..., density_estimator = est, per_dataset = false)
-            @test pooled == calibrate_regime_gaussians(one; cal..., density_estimator = est, per_dataset = false)
+            alone = calibrate_regime_gaussians(one; cal..., density_estimator = est)
+            @test pooled[(:means, :vars, :weights)] == alone[(:means, :vars, :weights)]
+            @test (pooled.measured.n_added, alone.measured.n_added) == (2, 1)
             @test pooled.means[1] > soft.means[1] + 0.5              # twice as dense
             @test calibrate_regime_thresholds(smld; cal..., density_estimator = est, per_dataset = false) ==
                   calibrate_regime_thresholds(one; cal..., density_estimator = est)
@@ -791,15 +793,20 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
             run(smld, levels; kw...) = cluster(smld, MRFDensityClusterConfig(; key => levels, kw...))
             knn, voronoi = calibrate(one), calibrate(one; density_estimator = :voronoi)
             # The defaults of the calibration and of the config do not belong together.
-            @test_logs (:warn, r"calibrated with density_estimator = :knn, density_k = 20, .*density_estimator = :voronoi") run(one, knn)
-            @test_logs (:warn, r"calibrated") run(one, voronoi; density_estimator = :knn)
-            @test_logs (:warn, r"density_k = 30") run(one, knn; density_estimator = :knn, density_k = 30)
+            @test_logs (:warn, r"calibrated with the 20 nearest neighbors.*measures the density with Voronoi cells") run(one, knn)
+            @test_logs (:warn, r"calibrated with Voronoi cells") run(one, voronoi; density_estimator = :knn)
+            @test_logs (:warn, r"the 30 nearest") run(one, knn; density_estimator = :knn, density_k = 30)
             @test_logs run(one, knn; density_estimator = :knn)
             @test_logs run(one, voronoi; density_k = 30)                 # Voronoi densities have no k
             # Datasets taken as one add up their densities.
-            @test_logs (:warn, r"per_dataset = false") run(two, voronoi; per_dataset = false)
+            pooled = calibrate(two; density_estimator = :voronoi, per_dataset = false)
+            @test_logs (:warn, r"2 datasets taken as one") run(two, voronoi; per_dataset = false)
+            @test_logs (:warn, r"2 datasets taken as one") run(one, pooled)
+            @test_logs (:warn, r"2 datasets taken as one") run(one, pooled; per_dataset = false)
+            @test_logs run(two, pooled; per_dataset = false)
+            # One dataset is the same taken as one, also beside an empty one.
             @test_logs run(one, voronoi; per_dataset = false)
-            @test_logs run(two, calibrate(two; density_estimator = :voronoi, per_dataset = false); per_dataset = false)
+            @test_logs run(@filter(two, dataset == 2), voronoi; per_dataset = false)
         end
         # The thresholds are a vector like any other; without their settings nothing is compared.
         thr = calibrate_regime_thresholds(one)
@@ -807,15 +814,27 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
         @test_logs cluster(one, MRFDensityClusterConfig(regime_thresholds = collect(thr)))
         ids(levels) = [e.id for e in cluster(one, MRFDensityClusterConfig(density_estimator = :knn, regime_thresholds = levels))[1].emitters]
         @test ids(thr) == ids(collect(thr))
+        level = thr[1]
+        thr[1] += log(1.2)
+        @test thr == [level + log(1.2)]
+        @test_logs (:warn, r"calibrated") cluster(one, MRFDensityClusterConfig(regime_thresholds = thr))
+        thr .-= log(1.2)
+        @test thr ≈ [level]
     end
 
-    @testset "a component that collapses on equal densities is no fit" begin
+    @testset "a fit that collapses on equal densities is no fit" begin
         # A 4 x 2 grid has two densities, each exactly equal in four points.
         smld = _make_2d_smld([(1 + 0.125i, 1 + 0.125j, 1) for i in 0:3 for j in 0:1])
         @test_throws ErrorException calibrate_regime_gaussians(smld; density_estimator = :voronoi)
         out, info = cluster(smld, MRFDensityClusterConfig(min_points = 2))
         @test info.n_clusters == 0                                       # 2 up to 0.4.5
         @test all(isnan, only(out.metadata["mrf_regime_means"]))
+        # One of three components on two exactly equal densities, as each other's k-th
+        # neighbors have: the others are a good fit, and it is kept.
+        rng = Xoshiro(36)
+        fit = SMLMClustering._fit_regimes([0.1 .* randn(rng, 40); 3 .+ 0.1 .* randn(rng, 40); 9.0; 9.0], 3)
+        @test fit !== nothing && fit.vars[3] == 1e-12
+        @test fit.means ≈ [0, 3, 9] atol = 0.1
     end
 
     @testset "metadata by dataset number" begin

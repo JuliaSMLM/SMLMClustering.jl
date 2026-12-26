@@ -46,7 +46,7 @@ Repeats are averaged.
 - `per_dataset::Bool = true`: when `true`, compute Hopkins per dataset; the
   reported `statistic` is the mean across datasets and the full per-dataset
   vector is placed in `extras[:hopkins_per_dataset]`, entry `d` for dataset `d`
-  (`NaN` for one without localizations). When `false`, all
+  of `1:n_datasets` (`NaN` for one without localizations). When `false`, all
   emitters are pooled and a single H is returned.
 - `region = nothing`: observation window (2D only). Reference points are drawn inside
   it, and localizations outside it are left out. Hopkins is window-sensitive — sampling

@@ -199,8 +199,9 @@ rules are stated once, in the [`calibrate_regime_thresholds`](@ref) docstring.
 
 **State the density estimator in both.** A level means what the estimator measures. The
 calibration functions default to `density_estimator = :knn` and the config to `:voronoi`, so
-the two defaults do not belong together, and `cluster` warns when the settings differ (up to
-0.4.5 it did not). In six simulated fields with 20 patches 6 times denser than the background,
+the two defaults do not belong together, and `cluster` warns when the density was measured in
+another way (up to 0.4.5 it did not). It also warns when several datasets were taken as one in only
+one of the two. In six simulated fields with 20 patches 6 times denser than the background,
 levels learned with the default of the calibration gave 73 to 93 clusters with the default of
 the config. With `:voronoi` in both there were 51 to 64, and with `:knn` in both 14 to 19 (some
 patches overlap).
@@ -331,8 +332,8 @@ peak at k = 15–20, so the `density_k=20` default is robust.
 - **GMM-failure fallback.** If the EM fit collapses (variance collapse,
   all-equal densities, component starvation) the group's valid emitters fall
   back to regime 1 (background) and contribute no clusters, and the calibration
-  functions raise an error. Localizations on a regular grid do this: many have exactly
-  the same density.
+  functions raise an error. The variance counts as collapsed when that of every component
+  has, as with a few localizations on a grid, which have exactly the same densities.
 - **Localizations much sparser than the background** get the lowest regime, unless a denser one
   wins at every density. Up to 0.4.5 the
   soft models (the automatic fit and `regime_gaussians`) could give them the highest one: in a
