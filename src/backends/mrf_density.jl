@@ -597,6 +597,10 @@ Base.size(t::RegimeThresholds) = size(t.values)
 Base.getindex(t::RegimeThresholds, i::Int) = t.values[i]
 Base.setindex!(t::RegimeThresholds, v, i::Int) = (t.values[i] = v; t)
 Base.IndexStyle(::Type{RegimeThresholds}) = IndexLinear()
+# The memory layout of the values, for code that writes an array from its pointer (HDF5).
+Base.strides(t::RegimeThresholds) = strides(t.values)
+Base.elsize(::Type{RegimeThresholds}) = sizeof(Float64)
+Base.unsafe_convert(::Type{Ptr{Float64}}, t::RegimeThresholds) = Base.unsafe_convert(Ptr{Float64}, t.values)
 
 # Warn when calibrated levels (thresholds or Gaussians) were measured in another way than cfg
 # measures this SMLD. Levels without `measured` are the user's own.

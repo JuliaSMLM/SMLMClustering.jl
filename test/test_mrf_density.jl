@@ -967,3 +967,9 @@ _pair_log_densities(r) = repeat(log.(1 ./ (π .* r .^ 2)), inner = 2)
     end
 
 end
+
+@testset "calibrated thresholds have the memory layout of a vector" begin
+    t = SMLMClustering.RegimeThresholds([1.5, 2.5], (; density_estimator = :knn, density_k = 20, n_added = 1))
+    @test strides(t) == (1,)
+    @test GC.@preserve t unsafe_load(pointer(t, 2)) == 2.5
+end

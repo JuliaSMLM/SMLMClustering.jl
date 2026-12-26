@@ -146,8 +146,12 @@ function _kde_valley_footprint(x::Vector{Float64}, y::Vector{Float64},
                                smooth = cfg.valley_smooth)
     # At a straight edge half of the circle around a point is empty, so the density there is
     # half the interior's. When no localization in the field is isolated, as in filtered data,
-    # the left base lies above that; the cap keeps the rim.
-    rho_thr = min(10^base - 1.0, (10^peak - 1.0) / 2)
+    # the left base lies above that; the cap keeps the rim. With localizations around the cell
+    # the density at its edge is above half, and the cap would put the outline outside the cell,
+    # so it applies only when no density is below a quarter of the peak's (a square corner).
+    rho_thr = 10^base - 1.0
+    rho_cell = 10^peak - 1.0
+    minimum(rho) < rho_cell / 4 || (rho_thr = min(rho_thr, rho_cell / 2))
     cell_mask = rho .>= rho_thr
     return _footprint_fill(x, y, cell_mask, fov;
                            bin = cfg.footprint_bin_um,

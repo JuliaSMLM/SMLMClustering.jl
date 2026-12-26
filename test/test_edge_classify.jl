@@ -354,6 +354,9 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
             far = [hypot(x - 5, y - 5) > 3.2 for (x, y) in out]
             @test mean(in_cell(info)[(length(cell) + 1):end][far]) < 0.01
             @test mean(in_cell(info)[1:length(cell)]) > 0.99
+            # The outline stays on the edge: the true rim is called membrane, not interior.
+            rim = [hypot(x - 5, y - 5) > 2.9 for (x, y) in cell]
+            @test mean(info.class[1:length(cell)][rim] .== :membrane) > 0.6
         end
         # Half the peak's density is a limit, not the cutoff: a second cell at 0.4 of it is kept.
         two = [[(0.5x, 0.5y) for (x, y) in disc(ρ / 4, 0, 4)] for ρ in (1000.0, 400.0)]
