@@ -72,8 +72,9 @@ dataset only, unless the datasets were pooled.
 | `nn_within_clusters` | nearest-neighbor distance of each point within its cluster (µm) |
 | `min_c2c_dists`, `min_e2e_dists` | distance to the nearest other cluster, between centers and between hulls (µm) |
 
-The four shape descriptors are 1 for a disc or a convex cluster and smaller otherwise. The
-tight outline is ragged, so they stay below 1 for a round cluster too, and they scatter: over 20
+The four shape descriptors are 1 for a disc and smaller otherwise. For another convex shape
+`convexity` and `solidity` are 1 too, and `compactness` and `circularity` are not: 0.79 for a
+square. The tight outline is ragged, so they stay below 1 for a round cluster too, and they scatter: over 20
 simulated discs of 5000 points, `convexity` ran from 0.79 to 0.92. Compare clusters of similar
 point counts.
 

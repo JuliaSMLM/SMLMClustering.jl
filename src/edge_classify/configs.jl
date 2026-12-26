@@ -23,11 +23,10 @@ abstract type AbstractEdgeClassifyConfig <: SMLMData.AbstractSMLMConfig end
 Point-in-region vs the multi-cell alpha-shape mask on the multi-K-density-gated set,
 plus a `membrane_nm` band.
 
-`alpha_knn` should exceed the number of localizations per molecule. When most molecules
-have more, the 5th-neighbor distance (the default) is the localization precision, not the
-spacing of molecules, and the mask can break into specks that hold a small part of the
-cell, without an error. Raise `alpha_knn` (25 for about 10 per molecule) or set
-`alpha_adaptive = false`.
+`alpha_knn` should be at least the number of localizations per molecule: below it the mask
+can break into specks that hold a small part of the cell, without an error. A higher value
+bridges wider bays and gaps, and takes in denser surroundings. The manual page of the edge
+classifier has the numbers.
 """
 Base.@kwdef struct OuterPolygonConfig <: AbstractEdgeClassifyConfig
     alpha_nm::Float64          = 300.0
@@ -39,7 +38,7 @@ Base.@kwdef struct OuterPolygonConfig <: AbstractEdgeClassifyConfig
     core_frac::Float64         = 0.10        # relative-density gate (0 disables)
     core_radius_nm::Float64    = 600.0       # gate neighborhood radius
     alpha_adaptive::Bool       = true        # multi-scale α (local carver ∩ per-cell envelope)
-    alpha_knn::Int             = 5           # k for the adaptive-α length scale (see docstring)
+    alpha_knn::Int             = 10          # k for the adaptive-α length scale (see docstring)
     alpha_scale::Float64       = 2.0         # ×local k-NN (carver) and ×cell-median (envelope)
     keep_internal::Bool        = false       # keep internal holes (else solid cells)
     min_cell_frac::Float64     = 1/3         # drop cells < frac × largest (0 keeps all)
@@ -51,7 +50,8 @@ end
                     fov_trunc_tol_nm=150, sigma_nm=150, ...)
 
 Adaptive density-valley gate for dSTORM data. Gates on the per-FOV KDE density valley
-(threshold-free, no per-cell tuning). The defaults are tuned for dSTORM membrane data
+(threshold-free, no per-cell tuning). With next to nothing around the cell the cutoff is at
+most half the typical density of the cell, which is what is left at its edge. The defaults are tuned for dSTORM membrane data
 — notably `alpha_nm = 600` (vs. the polygon default of 300) — so a bare
 `KdeValleyConfig()` is the intended entry point. `footprint_bin_um` must be finite
 and positive, and the footprint raster (bins of `footprint_bin_um` spanning the
@@ -59,11 +59,10 @@ localizations, clamped to the field of view widened by one field width on each
 side) may have at most 2^26 bins; otherwise `classify_emitters` raises
 `ArgumentError`.
 
-`alpha_knn` should exceed the number of localizations per molecule. When most molecules
-have more, the 5th-neighbor distance (the default) is the localization precision, not the
-spacing of molecules, and the mask can break into specks that hold a small part of the
-cell, without an error. Raise `alpha_knn` (25 for about 10 per molecule) or set
-`alpha_adaptive = false`.
+`alpha_knn` should be at least the number of localizations per molecule: below it the mask
+can break into specks that hold a small part of the cell, without an error. A higher value
+bridges wider bays and gaps, and takes in denser surroundings. The manual page of the edge
+classifier has the numbers.
 """
 Base.@kwdef struct KdeValleyConfig <: AbstractEdgeClassifyConfig
     alpha_nm::Float64          = 600.0
@@ -80,7 +79,7 @@ Base.@kwdef struct KdeValleyConfig <: AbstractEdgeClassifyConfig
     core_frac::Float64         = 0.10        # relative-density gate (0 disables)
     core_radius_nm::Float64    = 600.0       # gate neighborhood radius
     alpha_adaptive::Bool       = true        # multi-scale α (local carver ∩ per-cell envelope)
-    alpha_knn::Int             = 5           # k for the adaptive-α length scale (see docstring)
+    alpha_knn::Int             = 10          # k for the adaptive-α length scale (see docstring)
     alpha_scale::Float64       = 2.0         # ×local k-NN (carver) and ×cell-median (envelope)
     keep_internal::Bool        = false       # keep internal holes (else solid cells)
     min_cell_frac::Float64     = 1/3         # drop cells < frac × largest (0 keeps all)

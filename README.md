@@ -73,15 +73,15 @@ Good default choice: scales to large datasets, no O(n²) memory, works in 2D and
 
 ### Voronoi
 
-Density clustering via Voronoi tessellation. The idea is that of SR-Tesseler
-([Levet et al., Nat. Methods 2015](https://doi.org/10.1038/nmeth.3579)); the rule is not:
-SR-Tesseler takes the density over a cell and its neighbors, this backend over the cell
-alone, and the clusters differ.
-A localization is "dense" when its Voronoi cell area is smaller than
-`mean_area / density_factor`; dense points whose cells share a side form clusters.
+Density clustering via Voronoi tessellation. A localization is "dense" when its Voronoi
+cell area is smaller than `mean_area / density_factor`; dense points whose cells share a side
+form clusters. With `rule = :sr_tesseler` the rule of SR-Tesseler
+([Levet et al., Nat. Methods 2015](https://doi.org/10.1038/nmeth.3579)) is used instead: it
+takes the density over a cell and its neighbors, and the clusters differ.
 
 ```julia
 cfg = VoronoiConfig(
+    rule            = :cell, # or :sr_tesseler
     density_factor  = 2.0,   # density threshold multiplier
     min_points      = 5,     # minimum cluster size
     per_dataset     = true,
@@ -165,6 +165,10 @@ cfg = MRFDensityClusterConfig(
 )
 ```
 
+A density level means what the estimator measures. The calibration functions default to
+`density_estimator = :knn`, the config to `:voronoi`: state it in both, as above. `cluster`
+warns when they differ.
+
 Lowest regime is treated as background/noise; foreground = regime ≥ 2 is
 fed to connected components. Per-dataset by default — each cell gets its
 own GMM fit, so the algorithm auto-adapts to whatever density scale that
@@ -207,7 +211,7 @@ more gracefully than a low-contrast auto-MRF collapse.
 for elongated patches with widths comparable to the local nearest-neighbor
 distance** (thin fibers, narrow channels). Round 012 result on the
 2× synthetic: kNN closes a 22.5% → 6.5% patch-interior FN-rate gap that
-Voronoi-density leaves open. Bound: kNN ball radius (≈ √(k / π · ρ))
+Voronoi-density leaves open. Bound: kNN ball radius (≈ √(k / (π ρ)))
 must fit inside the structure half-width. For very thin patches drop to
 k = 8–10. Voronoi remains the default for blob-shaped clusters where
 boundary spillage is a non-issue.
@@ -243,10 +247,11 @@ Edge cases (empty group, `n_samples > n_points`, zero-extent bbox) return
 **Bounded / non-convex domains.** Hopkins is observation-window sensitive: by default
 the uniform reference points are drawn over the data bounding box, so data that is
 uniform *inside a cell boundary* reads as falsely clustered. Pass a `region` polygon to
-confine the reference points to the actual domain — supply one explicitly, or use
-`:metadata` to read EdgeClassify's mask (`edge_cells`) straight off the SMLD. Drop the
-localizations outside the region first (for `:metadata`, keep `in_cell(edge_info)`): the
-sampled real points come from all of the data, and sparse ones outside bias `H` low.
+draw both kinds of points inside the actual domain: supply one explicitly, or use
+`:metadata` to read EdgeClassify's mask (`edge_cells`) straight off the SMLD. Localizations
+outside the region are left out, and each dataset is measured in the cells of the mask that it
+fills. When datasets are different fields with cells at overlapping places, give one mask for
+each, `region = Dict(dataset => mask)`.
 
 ```julia
 cfg = HopkinsConfig(n_samples = 100, region = edge_info.outer_polygon)  # explicit

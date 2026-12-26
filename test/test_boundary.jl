@@ -206,8 +206,6 @@ stats(smld; kw...) = boundary_statistics(smld, boundary_clusters(smld, BoundaryC
         shown = SC._plotted(smld, nothing_left, by_id).emitters
         @test [(e.x, e.y, e.id) for e in shown] == [(e.x, e.y, 0) for e in smld.emitters]
         @test any(e -> e.id != 0, smld.emitters)             # the input keeps its ids
-        @test collect(SC._image_range([1.0, 3.0], 221, 0.01)) ≈ [0.9, 3.11]
-        @test collect(SC._image_range([1.0, 1.0], 2, 0.01)) ≈ [0.9945, 1.0145]
     end
 
     @testset "from simulation to statistics" begin

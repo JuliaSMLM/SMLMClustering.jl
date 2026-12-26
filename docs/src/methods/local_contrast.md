@@ -145,8 +145,7 @@ side of a density gradient.
   emitters receive `NaN` for both contrast and log-density (avoids a degenerate kNN
   query against a too-small set).
 - **`background_k ≥ n` in a group.** $k_b$ is clamped to $n-1$ for that group, so the
-  feature degrades gracefully to "log-density minus the group median," which is still
-  well-defined.
+  feature becomes the log-density minus the median of all other emitters of the group.
 - **Coincident coordinates.** A point whose $k_d$-th-neighbor distance is zero
   ($r_k = 0$) receives `NaN` log-density and `NaN` contrast. A point with no finite
   baseline neighbors also receives `NaN` contrast.

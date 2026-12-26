@@ -2,16 +2,16 @@
 
 Density clustering of 2D SMLM localizations by the area of their Voronoi cells. The idea
 comes from SR-Tesseler
-([Levet et al., Nature Methods 2015](https://doi.org/10.1038/nmeth.3579)), but the rule is
-another one and gives other clusters: see
-[Difference from SR-Tesseler](@ref "Difference from SR-Tesseler"). It is a `cluster`
+([Levet et al., Nature Methods 2015](https://doi.org/10.1038/nmeth.3579)). The default rule is
+another one and gives other clusters; SR-Tesseler's is the second choice, see
+[The rule of SR-Tesseler](@ref "The rule of SR-Tesseler"). It is a `cluster`
 labeling backend selected by dispatch on a `VoronoiConfig`, returning a labeled SMLD and a
 `ClusterInfo` with `algorithm = :voronoi`.
 
 ![Voronoi density and the clusters of dense cells](../assets/voronoi_density.png)
 
 *Left: per-emitter Voronoi density (bright = dense). Right: dense cells, grouped by
-shared cell sides, form the clusters; sparse points (gray) are noise.*
+shared cell sides, form the clusters; sparse points (gray) are noise (default rule).*
 
 ## Concept
 
@@ -25,6 +25,8 @@ no bandwidth): the only knob is a dimensionless density multiplier, which makes
 the method parameter-light and calibration-free.
 
 ## How it works
+
+This is the default rule, `rule = :cell`.
 
 For a group of $n$ localizations the backend builds the Delaunay triangulation of
 the coordinates and the dual Voronoi tessellation, clipped to the convex hull so
@@ -60,28 +62,61 @@ along a straight border of the field merged over micrometers. Each raw component
 size is at least `min_points` becomes a cluster; smaller components are relabeled noise (`id = 0`).
 Surviving clusters are renumbered compactly `1..K` within the group.
 
-## Difference from SR-Tesseler
+## The rule of SR-Tesseler
 
-Both methods call a localization dense when its density is above a multiple (2 by default
-here) of the mean density, and join dense localizations that are neighbors. They differ in three
-steps (SR-Tesseler as read in its
-[source code of February 2020](https://github.com/flevet/SR-Tesseler/tree/8ec779c059ab9572a691b0996a3d8f15a3c08e85)):
+`VoronoiConfig(rule = :sr_tesseler)` finds clusters by the rule of SR-Tesseler
+([Levet et al. 2015](https://doi.org/10.1038/nmeth.3579)). The default, `rule = :cell`, is
+the one described above. They differ in two steps:
 
-| step | `VoronoiConfig` | SR-Tesseler |
+| step | `rule = :cell` | `rule = :sr_tesseler` |
 |---|---|---|
 | density of a localization | one over the area of its own cell | localizations in the cell and all neighboring cells, over their summed area |
-| mean density | localizations over the area of their convex hull | localizations over the area of the image, or of a chosen region |
 | joining | dense cells that share a side | Delaunay triangles that share a side and whose three corners are all dense |
 
-SR-Tesseler also has a smallest area for a cluster, which `VoronoiConfig` does not.
+In both, the density has to exceed `density_factor` times the mean density, the number of
+localizations over the area of their convex hull. A localization at which two clusters of
+triangles touch belongs to the larger one; the smaller one becomes noise if that leaves it
+fewer than `min_points`.
 
-Taking the density over the neighbors evens out the chance differences between single
-cells, so the rule of SR-Tesseler finds fewer clusters where there are none. In simulated
-fields of 20,000 evenly spread random points it gave 11 clusters and `VoronoiConfig` 145
-(both rules run by us on the same cells, with a smallest cluster of 5 points and no smallest
-area; the SR-Tesseler program itself was not run). In simulated fields with clusters of 30
-points on a background of 10 to 800 points per µm², 3 to 13% of all points were in a cluster
-under one rule only. So do not report clusters of `VoronoiConfig` as those of SR-Tesseler.
+**What to expect of it.** All numbers are from simulated points, with the defaults for the
+other settings.
+
+- Taking the density over the neighbors evens out the chance differences between single
+  cells, so fewer clusters appear where there are none: 14 against 138 in a field of 20,000
+  evenly spread random points (means of 20 fields).
+- Round clusters of 30 points, with a standard deviation of 20 or 50 nm, were found about equally
+  often with both rules on a background of 10 to 200 points per µm² (96 to 100% of them), and 3 to
+  13% of all points were in a cluster under one rule only. So say which rule was used.
+- Weak clusters are found less often: with a standard deviation of 50 nm on 800
+  points per µm², 17% of them against 35%.
+- **Clusters along a straight border of the field are often joined.** The triangulation has
+  long thin triangles there, whose corners can lie in two clusters. Of 100 pairs of neighbors
+  1.2 µm apart on the border, each of 60 points with a standard deviation of 30 nm, 80 to 89 got
+  one label at a background of 0.5 to 10 points per µm², 64 at 50 and 20 at 200; with
+  `rule = :cell` at most 10 in the same fields, which hold 101 clusters each. Clusters 1 µm inside the border
+  were kept apart with both rules, up to 3 pairs of 100 at the two sparsest backgrounds. The
+  joining is part of the rule of SR-Tesseler, so it is kept.
+
+**What the SR-Tesseler program does otherwise**, as read in its
+[source code of February 2020](https://github.com/flevet/SR-Tesseler/tree/8ec779c059ab9572a691b0996a3d8f15a3c08e85):
+
+- It cuts the cells roughly at the image, a rectangle from zero to the largest coordinates, and
+  takes the mean density over it, or over regions that the user draws. Where localizations fill
+  the field from zero on, this is close to the convex hull. We ported these steps from the source
+  and compared: 0.05 to 1.9% of the points were in a cluster in one of the two only. With the same
+  cells and the same mean density all clusters were identical, apart from the localizations at
+  which two touch. The program itself was not run.
+- Where localizations do not fill the image (a cell in its middle, or coordinates that start far
+  from zero), its mean density is lower and it joins much more. In a round cell of evenly spread
+  points, 10 µm wide and centered at (10, 10) µm, the ported steps put 82% of the points in
+  clusters, and `VoronoiConfig` 0.3%.
+- It can look for clusters inside the clusters found this way, which it calls objects, with a
+  second threshold from the mean density inside them. `rule = :sr_tesseler` is the first step only.
+- It keeps clusters of more than its smallest number of localizations, so its setting 5 is
+  `min_points = 6` here.
+- By default it also drops clusters whose triangles cover less than a smallest area.
+  `VoronoiConfig` has no such setting.
+- It counts a localization at which two clusters touch in both of them.
 
 ## Configuration
 
@@ -90,7 +125,8 @@ set what you want to change.
 
 | field | default | unit | meaning |
 |---|---|---|---|
-| `density_factor` | `2.0` | — | density threshold multiplier $f$; a point is dense when its cell area `< mean_area / density_factor`. Higher → stronger density required → fewer dense points. Must be `> 0` |
+| `rule` | `:cell` | — | `:cell`, or `:sr_tesseler` for the [rule of SR-Tesseler](@ref "The rule of SR-Tesseler") |
+| `density_factor` | `2.0` | — | density threshold multiplier $f$; a point is dense when its density is above $f$ times the mean density (with `:cell`: its cell area `< mean_area / density_factor`). Higher → stronger density required → fewer dense points. Must be `> 0` |
 | `min_points` | `5` | count | minimum cluster size; connected groups smaller than this become noise. Must be `≥ 1` |
 | `use_3d` | `false` | bool | must be `false` — 3D Voronoi clustering is not supported (see caveats) |
 | `per_dataset` | `true` | bool | cluster within each dataset independently, so `(dataset, id)` uniquely identifies a cluster across a multi-dataset SMLD |
@@ -100,6 +136,7 @@ set what you want to change.
 using SMLMClustering
 
 cfg = VoronoiConfig(
+    rule               = :cell, # or :sr_tesseler
     density_factor     = 2.0,   # density threshold multiplier
     min_points         = 5,     # minimum cluster size
     per_dataset        = true,
@@ -117,7 +154,7 @@ cfg = VoronoiConfig(
   deep-copied). Each emitter's `id` carries its label: `0` for noise, `1..K` for
   clusters. With `remove_unclustered = true`, noise emitters are dropped from
   `smld_out` entirely.
-- `info::ClusterInfo` — run summary with `algorithm = :voronoi`. Useful fields:
+- `info::ClusterInfo` — run summary with `algorithm = :voronoi` for both rules. Useful fields:
   `n_locs_in`, `n_clustered` (emitters with `id > 0`), `n_noise` (`id == 0`),
   `n_clusters`, `cluster_sizes` (in cluster-id order, dataset after dataset), and
   `elapsed_s`.
@@ -154,15 +191,19 @@ given `id` only identifies a unique cluster together with its `dataset`.
   generator set, so generators on the hull get cells smaller than their true
   infinite-plane area, and more of them count as dense than inside the field. This can bias the mean-area estimate on very small groups;
   for SMLM datasets with thousands of localizations the effect is second-order.
-- **Clusters on the edge of the field.** With few localizations between them, clusters
-  along a straight border can still get one label, because cells cut by the border are
-  small and count as dense: of 100 simulated pairs of neighbors 1.2 µm apart on the border, 10, 8, 4
-  and 0 were joined with a background of 0.5, 1, 3 and 10 µm⁻² (up to 0.4.4 nearly all were).
+- **Clusters on the edge of the field.** With `rule = :cell` and few localizations between them,
+  clusters along a straight border can still get one label, because cells cut by the border are
+  small and count as dense. It depends on the background and on how many clusters the field
+  holds: of 100 simulated pairs of neighbors 1.2 µm apart on the border, none to one were joined
+  with a background of 10 µm⁻². With 0.5 to 1 µm⁻² 46 to 62 were when a field of 10×10 µm held
+  only the pair, and at most 10 in fields with 20 or more clusters per 100 µm² (up to 0.4.4
+  nearly all were).
+  With `rule = :sr_tesseler` most are, see above.
 - **Points without clusters still give small ones.** Cell areas of evenly spread random
   points vary, and some small cells touch by chance. With the defaults, about 5% of such
   points end up in clusters of 5 to 16, about one cluster for every 150 points (simulated
   fields of 2000 to 30,000 points). A `density_factor` of 3 left a tenth of them, a `min_points`
-  of 20 none. Run a random field of the same size and density to see what the settings give.
+  of 20 none, and `rule = :sr_tesseler` with the defaults about a tenth. Run a random field of the same size and density to see what the settings give.
 - **Localizations around a cell.** The threshold comes from the mean cell area, and a few
   localizations outside a cell have very large ones. In a simulated uniform cell of 4241
   localizations without clusters, 100 stray ones around it made 81% of the cell one
@@ -179,8 +220,8 @@ given `id` only identifies a unique cluster together with its `dataset`.
 - Levet, F., Hosy, E., Kechkar, A., Butler, C., Beghin, A., Choquet, D. &
   Sibarita, J.-B. "SR-Tesseler: a method to segment and quantify localization-based
   super-resolution microscopy data." *Nature Methods* **12**, 1065–1071 (2015).
-  [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — the origin of the idea; its rule
-  differs, see above.
+  [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — the origin of the idea, and
+  of `rule = :sr_tesseler`.
 - [DelaunayTriangulation.jl](https://github.com/JuliaGeometry/DelaunayTriangulation.jl)
   — the pure-Julia (2D) Delaunay/Voronoi engine used to build the tessellation and
   adjacency graph.

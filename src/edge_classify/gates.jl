@@ -26,12 +26,12 @@ function _kde_density(X::AbstractMatrix{Float64}, tree, sigma::Float64;
     return rho
 end
 
-# Left base of the dominant (cell) mode: scan left from the global peak of the
+# Left base and peak of the dominant (cell) mode: scan left from the global peak of the
 # smoothed log-density histogram to the first bin below `floorfrac` of the peak.
 function _kde_leftbase(vals::AbstractVector{<:Real}; nbins::Int = 140,
                        floorfrac::Float64 = 0.05, smooth::Int = 4)
     lo, hi = extrema(vals)
-    lo == hi && return lo
+    lo == hi && return lo, lo
     edges = collect(range(lo, hi, length = nbins + 1))
     centers = (edges[1:end-1] .+ edges[2:end]) ./ 2
     h = zeros(Int, nbins)
@@ -46,7 +46,7 @@ function _kde_leftbase(vals::AbstractVector{<:Real}; nbins::Int = 140,
     while i > 1 && hs[i] >= thr
         i -= 1
     end
-    return centers[i]
+    return centers[i], centers[pk]
 end
 
 # Binary dilate (`dilate=true`) / erode (`dilate=false`) by a square element of radius `r`.
@@ -128,6 +128,29 @@ function _footprint_fill(xs::Vector{Float64}, ys::Vector{Float64},
     return BitVector([fp[bx(xs[i]), by(ys[i])] for i in eachindex(xs)])
 end
 
+# Density cutoff of the cell: the left base of its mode, at most half the mode's density when
+# there is next to nothing around the cell.
+# At a straight edge half of the circle around a point is empty, so the density there is half
+# the interior's. With an empty or nearly empty surrounding the left base can lie above that,
+# and the cap keeps the rim. Surroundings raise the density at the edge above half, and the cap
+# would put the outline outside the cell. Their density is the lower quartile of the densities
+# below a fifth of the cell's, which the few points beside the rim hardly raise; they count from
+# 1/50 of the cell's density on, if more than one localization in 1000 is below that fifth. At a
+# square corner a quarter is left, and so is at the edge of a second cell with half the density.
+function _kde_cutoff(rho::Vector{Float64}, cfg::KdeValleyConfig)
+    base, peak = _kde_leftbase(log10.(rho .+ 1.0);
+                               nbins = cfg.valley_nbins,
+                               floorfrac = cfg.valley_floorfrac,
+                               smooth = cfg.valley_smooth)
+    rho_base = 10^base - 1.0
+    rho_cell = 10^peak - 1.0
+    low = filter(<(rho_cell / 5), rho)
+    if length(low) > length(rho) / 1000 && Statistics.quantile(low, 0.25) >= rho_cell / 50
+        return rho_base
+    end
+    return min(rho_base, rho_cell / 2)
+end
+
 # Stages 1–2 of kde_valley: KDE-valley density gate + footprint fill on the
 # ORIGINAL cloud. Returns the per-point in-footprint mask handed to the polygon core.
 function _kde_valley_footprint(x::Vector{Float64}, y::Vector{Float64},
@@ -140,11 +163,7 @@ function _kde_valley_footprint(x::Vector{Float64}, y::Vector{Float64},
     tree = _kdtree(X)
     sigma = cfg.sigma_nm / 1000          # nm → µm
     rho = _kde_density(X, tree, sigma; rmax_sigma = cfg.rmax_sigma)
-    rho_thr = 10^_kde_leftbase(log10.(rho .+ 1.0);
-                               nbins = cfg.valley_nbins,
-                               floorfrac = cfg.valley_floorfrac,
-                               smooth = cfg.valley_smooth) - 1.0
-    cell_mask = rho .>= rho_thr
+    cell_mask = rho .>= _kde_cutoff(rho, cfg)
     return _footprint_fill(x, y, cell_mask, fov;
                            bin = cfg.footprint_bin_um,
                            closing = cfg.footprint_closing_px)

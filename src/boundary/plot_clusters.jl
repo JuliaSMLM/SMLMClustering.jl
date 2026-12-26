@@ -19,7 +19,7 @@ Base.@kwdef struct ClusterPlotConfig <: SMLMData.AbstractSMLMConfig
     colormap        :: Symbol   = :inferno  # colormap applied to the Gaussian density image
     scalebar        :: Bool     = false     # draw a physical scale bar on the rendered image
     scalebar_length :: Float64  = 1.0       # μm — explicit length
-    render_strategy :: Any      = nothing   # background rendering strategy; nothing = SMLMRender's GaussianRender()
+    render_strategy :: Any      = nothing   # background rendering strategy; nothing = SMLMRender's GaussianRender(); CircleRender() and EllipseRender() need color_by
     color_by        :: Union{Symbol, Nothing} = nothing  # field to color localizations by; :id colors by cluster (with categorical = true and a colormap such as :tab20)
     categorical     :: Bool     = false     # treat color_by field as categorical
 
@@ -89,14 +89,6 @@ function _cluster_centers(smld_out, cfg::ClusterPlotConfig)
     E = smld_out.emitters
     groups = sort!(collect(_group_emitter_indices(E, per_dataset)); by = first)
     return NTuple{2,Float64}[(mean(i -> E[i].x, idx), mean(i -> E[i].y, idx)) for (_, idx) in groups]
-end
-
-# The range (µm) that n_px pixels of SMLMRender's image cover on one axis. The image starts
-# 5 % of the span before the data (the span is at least one pixel) and has whole pixels.
-function _image_range(v, n_px::Int, pixel_um::Float64)
-    lo, hi = extrema(v)
-    start = (lo + hi) / 2 - max(hi - lo, pixel_um) * 0.55
-    return (start, start + n_px * pixel_um)
 end
 
 function _cluster_plot_title(smld, smld_out)

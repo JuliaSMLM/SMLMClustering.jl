@@ -173,8 +173,8 @@ background. No global ε, no per-dataset density tuning.
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `n_regimes` | `Int` | `2` | Number of density regimes (lowest = noise/background) |
-| `regime_thresholds` | `Union{Nothing, Vector{Float64}}` | `nothing` | Optional explicit log-density thresholds (length `n_regimes - 1`, sorted asc); hard-bins labels and bypasses GMM |
-| `regime_gaussians` | `Union{Nothing, NamedTuple}` | `nothing` | Optional calibrated `(means, vars, weights)` Gaussian emissions in log-density space; bypasses GMM while preserving soft unaries |
+| `regime_thresholds` | `Union{Nothing, AbstractVector{Float64}}` | `nothing` | Optional explicit log-density thresholds (length `n_regimes - 1`, sorted asc); hard-bins labels and bypasses GMM. `calibrate_regime_thresholds(smld; density_estimator=:knn, density_k=20, per_dataset=true, ...)` fits them |
+| `regime_gaussians` | `Union{Nothing, NamedTuple}` | `nothing` | Optional calibrated `(means, vars, weights)` Gaussian emissions in log-density space; bypasses GMM while preserving soft unaries. `calibrate_regime_gaussians(smld; per_dataset=true, ...)` fits them, with the densities of each dataset measured by itself. Both calibrations default to `:knn` and this config to `:voronoi`; they carry their settings, and `cluster` warns when the config's differ |
 | `density_estimator` | `Symbol` | `:voronoi` | Per-emitter density estimator: `:voronoi` or `:knn` |
 | `density_k` | `Int` | `20` | k for `density_estimator=:knn` |
 | `smoothness_lambda` | `Union{Nothing, Float64}` | `nothing` | MRF smoothness weight; when `nothing`, auto-tuned per group via MAD of unary range |
@@ -189,7 +189,7 @@ background. No global ε, no per-dataset density tuning.
 
 **Validation:** `n_regimes >= 2`, at most one of `regime_thresholds` /
 `regime_gaussians` set, `regime_thresholds` (when set) length =
-`n_regimes - 1` and sorted ascending, `regime_gaussians` (when set) has sorted
+`n_regimes - 1`, sorted ascending and not `NaN`, `regime_gaussians` (when set) has sorted
 finite means plus positive variances/weights, `density_estimator in
 (:voronoi, :knn)`, `density_k >= 1`, `graph_kind in (:delaunay, :knn)`,
 `inference === :icm`, `graph_k >= 1`, `icm_iters >= 1`, `min_points >= 1`,
@@ -207,8 +207,8 @@ to `DBSCANConfig` or `HierarchicalConfig`.
 | Key | Type | Meaning |
 |-----|------|---------|
 | `"mrf_regime_per_emitter"` | `Vector{Int}` | Per-emitter regime 0..`n_regimes` (0 = ungroupable, 1 = lowest density, `n_regimes` = highest), in original emitter order |
-| `"mrf_lambda_used"` | `Vector{Float64}` | Per-group λ actually used (auto or explicit), in `_group_by_dataset` order |
-| `"mrf_regime_means"` | `Vector{Vector{Float64}}` | Per-group Gaussian means (sorted ascending, log-density space). When hard `regime_thresholds` were provided, the per-group entry is filled with `NaN`s |
+| `"mrf_lambda_used"` | `Vector{Float64}` | Per-group λ actually used (auto or explicit); with `per_dataset`, entry `d` for dataset `d` (`NaN` for one without localizations) |
+| `"mrf_regime_means"` | `Vector{Vector{Float64}}` | Per-group Gaussian means (sorted ascending, log-density space), in the same order. When hard `regime_thresholds` were provided, the per-group entry is filled with `NaN`s |
 
 **Constructor:**
 ```julia
@@ -225,22 +225,27 @@ MRFDensityClusterConfig(graph_kind = :knn, graph_k = 12, smoothness_lambda = 0.5
 ### `VoronoiConfig <: AbstractClusterConfig`
 
 **Source:** `src/backends/voronoi.jl`
-**Algorithm:** density clustering by the area of each point's own Voronoi cell
+**Algorithm:** density clustering by the areas of Voronoi cells, with two rules:
+- `:cell` (default): a point is dense when its own cell is smaller than the mean cell area
+  over `density_factor`; dense points whose cells share a side form clusters
+- `:sr_tesseler`, the rule of SR-Tesseler (Levet et al., Nat. Methods 2015): the density is
+  taken over a cell and its neighbors, and Delaunay triangles with three dense corners form a
+  cluster when they share a side; the clusters differ from those of `:cell`
+
 **Library:** DelaunayTriangulation.jl
-**Related:** SR-Tesseler (Levet et al., Nat. Methods 2015), which takes the density over a
-cell and its neighbors; the clusters differ
 
 **Fields:**
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `density_factor` | `Float64` | `2.0` | Density threshold multiplier (dense ⟺ area < mean/factor) |
+| `rule` | `Symbol` | `:cell` | `:cell` or `:sr_tesseler` |
+| `density_factor` | `Float64` | `2.0` | Density threshold multiplier (dense ⟺ density > factor × mean density) |
 | `min_points` | `Int` | `5` | Minimum cluster size |
 | `use_3d` | `Bool` | `false` | **Must be `false`** — 3D not supported |
 | `per_dataset` | `Bool` | `true` | Per-dataset namespacing |
 | `remove_unclustered` | `Bool` | `false` | Drop noise emitters |
 
-**Validation:** `density_factor > 0`, `min_points >= 1`, `use_3d == false` (raises
+**Validation:** `rule in (:cell, :sr_tesseler)`, `density_factor > 0`, `min_points >= 1`, `use_3d == false` (raises
 `ArgumentError` otherwise).
 
 **Supports 3D:** no. `use_3d = true` raises `ArgumentError` directing users to
@@ -258,6 +263,7 @@ smaller-than-true cell areas, which can slightly bias mean-area estimates on sma
 ```julia
 VoronoiConfig()
 VoronoiConfig(density_factor=3.0, min_points=10)
+VoronoiConfig(rule=:sr_tesseler)
 ```
 
 ---
@@ -415,14 +421,14 @@ descriptive key. Hopkins per-dataset vector goes under `:hopkins_per_dataset`.
 | `seed` | `Union{Int,Nothing}` | `nothing` | RNG seed for reproducibility |
 | `use_3d` | `Bool` | `false` | Include z-coordinate |
 | `per_dataset` | `Bool` | `true` | Compute per dataset and aggregate |
-| `region` | `Nothing` / `Symbol` / polygon / `Vector{CellPolygon}` / `Dict{Int,polygon}` | `nothing` | observation window for the uniform reference points (2D). `nothing` = data bbox; a `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; a `Vector{CellPolygon}` = inside its cells; `:metadata` = use `smld.metadata["edge_cells"]`, else `["edge_outer_polygon"]` (from `classify_emitters`); `Dict(dataset_id=>polygon)` = per dataset. Corrects false "clustered" on non-convex domains; incompatible with `use_3d=true` |
+| `region` | `Nothing` / `Symbol` / polygon / `Vector{CellPolygon}` / `Dict{Int,polygon}` / `Dict{Int,Vector{CellPolygon}}` | `nothing` | observation window (2D): reference points are drawn inside it, localizations outside it are left out. `nothing` = data bbox; a `Vector{NTuple{2,Float64}}` = a polygon; a `Vector{CellPolygon}` = inside its cells, for each dataset those it fills (at least a tenth of the density of its main cell); `:metadata` = use `smld.metadata["edge_cells"]`, else `["edge_outer_polygon"]` (from `classify_emitters`); `Dict(dataset_id=>polygon or mask)` = per dataset, needed when datasets are different fields with overlapping cells. Corrects false "clustered" on non-convex domains; incompatible with `use_3d=true` |
 
-**Validation:** `n_samples >= 1`, `random_repeats >= 1`, `n_samples <= n_points` per group
+**Validation:** `n_samples >= 1`, `random_repeats >= 1`, `n_samples <= n_points` per group (inside `region`, when one is given)
 (violations within a group return NaN for that group rather than erroring).
 
 **Returned info:**
 - `statistic`: mean H across datasets when `per_dataset=true`, single H when `false`.
-- `extras[:hopkins_per_dataset]`: `Vector{Float64}` of per-dataset H (only populated when `per_dataset=true`).
+- `extras[:hopkins_per_dataset]`: `Vector{Float64}` of per-dataset H, entry `d` for dataset `d`, `NaN` for one without localizations (only populated when `per_dataset=true`).
 
 **Interpretation:**
 - `H ≈ 0.5` — uniform / Poisson-consistent
@@ -528,10 +534,10 @@ Abstract supertype; each strategy is a concrete subtype dispatched as a
 | `alpha_nm` | `Float64` | 300 (kde: 600) | floor of the cap on the alpha-shape circumradius; the fixed alpha when `alpha_adaptive=false` (nm) |
 | `membrane_nm` | `Float64` | 100 | membrane band width (nm) |
 | `fov_trunc_tol_nm` | `Float64` | 150 | FOV-truncation tolerance (nm) |
-| `core_frac` | `Float64` | 0.10 | relative-density gate: drop points below this fraction of the median neighbor count (`0` disables) |
+| `core_frac` | `Float64` | 0.10 | relative-density gate: drop points below this fraction of the median neighbor count of their cell (`0` disables) |
 | `core_radius_nm` | `Float64` | 600 | neighborhood radius of that gate (nm) |
 | `alpha_adaptive` | `Bool` | `true` | alpha per triangle from the local point spacing |
-| `alpha_knn` | `Int` | 5 | neighbor count for the local spacing; should exceed the localizations per molecule |
+| `alpha_knn` | `Int` | 10 | neighbor count for the local spacing; at least the localizations per molecule |
 | `alpha_scale` | `Float64` | 2.0 | multiplier on the local spacing and on its median over the gated localizations |
 | `keep_internal` | `Bool` | `false` | keep internal holes (else solid cells) |
 | `min_cell_frac` | `Float64` | 1/3 | drop cells smaller than this fraction of the largest |
@@ -572,7 +578,7 @@ OuterPolygonConfig(alpha_nm=400.0, rho_k_thresh=50.0)
 ### `KdeValleyConfig <: AbstractEdgeClassifyConfig`
 
 **Source:** `src/edge_classify/classify.jl` + `src/edge_classify/gates.jl`
-**Algorithm:** Gaussian-KDE density → background/cell valley threshold → footprint fill → the same mask pipeline on the footprint subset. Adapts to each field of view.
+**Algorithm:** Gaussian-KDE density → background/cell valley threshold (at most half the cell's typical density when next to nothing is around it) → footprint fill → the same mask pipeline on the footprint subset. Adapts to each field of view.
 **Library:** NearestNeighbors.jl, AdaptivePredicates.jl (built-in pure-Julia Delaunay), Statistics
 
 **Extra fields:** `sigma_nm`=150, `rmax_sigma`=3.0, `valley_nbins`=140, `valley_floorfrac`=0.05, `valley_smooth`=4, `footprint_bin_um`=0.2, `footprint_closing_px`=3. Note `alpha_nm`=600 (`OuterPolygonConfig`: 300).

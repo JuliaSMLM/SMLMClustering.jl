@@ -25,6 +25,91 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
     end
 end
 
+# The rule of SR-Tesseler written out from its steps, for a few points: the Delaunay triangles
+# are the triples with no point inside their circle, found by trying all of them. Returns the
+# clusters as sets of points; two of them can have a point in common.
+function _sr_tesseler_by_hand(pts, factor)
+    n = length(pts)
+    cross(p, q) = p[1] * q[2] - p[2] * q[1]
+    square(p) = p[1]^2 + p[2]^2
+    function inside(a, b, c, d)            # is d inside the circle through a, b and c?
+        u, v, w = a .- d, b .- d, c .- d
+        lifted = square(u) * cross(v, w) - square(v) * cross(u, w) + square(w) * cross(u, v)
+        return lifted * cross(b .- a, c .- a) > 0
+    end
+    triangles = [Set((a, b, c)) for a in 1:n for b in (a + 1):n for c in (b + 1):n
+                 if !any(d -> !(d in (a, b, c)) && inside(pts[a], pts[b], pts[c], pts[d]), 1:n)]
+    around = [union(Set(i), filter(t -> i in t, triangles)...) for i in 1:n]   # i and its neighbors
+    areas = SMLMClustering._voronoi_cell_areas(pts)[1]             # tested against exact cells below
+    dense = [length(a) / sum(areas[j] for j in a) > factor * n / sum(areas) for a in around]
+    clusters = Vector{Set{Int}}[]                                  # each a list of triangles
+    for t in filter(t -> all(v -> dense[v], t), triangles)
+        joined = filter(c -> any(u -> length(intersect(u, t)) == 2, c), clusters)
+        clusters = [filter(c -> !(c in joined), clusters); [reduce(vcat, joined; init = [t])]]
+    end
+    return [union(c...) for c in clusters]
+end
+
+@testset "rule of SR-Tesseler" begin
+    rng = Xoshiro(5)
+    scene(n, k) = [[(rand(rng), rand(rng), 1) for _ in 1:n];
+                   [(0.3 + 0.05randn(rng), 0.3 + 0.05randn(rng), 1) for _ in 1:k];
+                   [(0.7 + 0.05randn(rng), 0.6 + 0.05randn(rng), 1) for _ in 1:k]]
+    ids(pts; kw...) = [e.id for e in cluster(_make_2d_smld(pts), VoronoiConfig(; kw...))[1].emitters]
+    # With density_factor = 1 this has two clusters of three points, 3, 7, 8 and 2, 5, 7.
+    touching = [(x, y, 1) for (x, y) in ((0.4, 0.5), (0.75, 0.0), (0.3, 0.6), (0.95, 0.55),
+                                         (0.5, 0.2), (0.4, 0.45), (0.5, 0.0), (0.05, 1.0))]
+    members(labels) = Set(Set(findall(==(l), labels)) for l in unique(labels) if l > 0)
+
+    @testset "against its steps written out" begin
+        @test Set(_sr_tesseler_by_hand([(p[1], p[2]) for p in touching], 1.0)) == Set([Set((3, 7, 8)), Set((2, 5, 7))])
+        for (pts, factor) in ((touching, 1.0), (scene(50, 0), 1.0), (scene(50, 0), 1.2), (scene(30, 12), 1.0),
+                              (scene(30, 12), 2.0), (scene(45, 0), 0.9), (scene(20, 20), 1.5))
+            xy = [(p[1], p[2]) for p in pts]
+            clusters = _sr_tesseler_by_hand(xy, factor)
+            # A point of two clusters goes to the larger one, between equal ones by the coordinates.
+            sort!(clusters; by = c -> (length(c), sort(xy[collect(c)])))
+            expected = zeros(Int, length(pts))
+            for (l, c) in pairs(clusters); expected[collect(c)] .= l; end
+            @test members(ids(pts; rule = :sr_tesseler, density_factor = factor, min_points = 1)) == members(expected)
+        end
+        # Without the shared point the smaller cluster has two points, which min_points = 3 drops.
+        _, info = cluster(_make_2d_smld(touching), VoronoiConfig(rule = :sr_tesseler, density_factor = 1.0, min_points = 3))
+        @test info.cluster_sizes == [3]
+    end
+
+    @testset "the order of the points does not matter" begin
+        rounded(pts) = unique([(round(x; digits = 2), round(y; digits = 2), 1) for (x, y, _) in pts])
+        for (pts, factor) in ((touching, 1.0), (scene(3000, 0), 1.2), (scene(300, 40), 1.0), (rounded(scene(300, 40)), 1.0))
+            labels = ids(pts; rule = :sr_tesseler, density_factor = factor, min_points = 1)
+            @test maximum(labels) > 1
+            for _ in 1:10
+                perm = randperm(rng, length(pts))
+                again = ids(pts[perm]; rule = :sr_tesseler, density_factor = factor, min_points = 1)
+                @test members(again[invperm(perm)]) == members(labels)
+            end
+        end
+    end
+
+    @testset "sizes, labels and the other rule" begin
+        pts = scene(1500, 60)
+        smld = _make_2d_smld(pts)
+        out, info = cluster(smld, VoronoiConfig(rule = :sr_tesseler))
+        labels = [e.id for e in out.emitters]
+        @test info.algorithm === :voronoi
+        @test info.cluster_sizes == [count(==(l), labels) for l in 1:info.n_clusters]
+        @test all(>=(5), info.cluster_sizes)
+        @test unique(filter(>(0), labels)) == 1:info.n_clusters    # numbered in the order of the points
+        # Without clusters to find, chance makes far fewer of them than with single cells.
+        random = scene(3000, 0)
+        @test 2 * maximum(ids(random; rule = :sr_tesseler)) < maximum(ids(random))
+        # The default is the other rule.
+        @test VoronoiConfig().rule === :cell
+        @test ids(pts) == ids(pts; rule = :cell) != labels
+        @test_throws ArgumentError cluster(smld, VoronoiConfig(rule = :tesseler))
+    end
+end
+
 @testset "Voronoi backend" begin
 
     @testset "config construction" begin
@@ -284,7 +369,7 @@ end
         # across a diagonal meet in a point only.
         grid = [(Float64(i), Float64(j)) for i in 0:3 for j in 0:3]
         pairs_(p, perm = eachindex(p)) =
-            Set(Set(perm[[e...]]) for e in last(SMLMClustering._voronoi_cell_areas(p[perm])))
+            Set(Set(perm[[e...]]) for e in SMLMClustering._voronoi_cell_areas(p[perm])[2])
         steps = Set(Set((i, j)) for i in 1:16 for j in 1:16
                     if sum(abs, grid[i] .- grid[j]) == 1)
         @test length(steps) == 24

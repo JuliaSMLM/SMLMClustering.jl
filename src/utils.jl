@@ -88,13 +88,14 @@ function _pairwise_distances(X::Matrix{Float64})
     return D
 end
 
-# Group emitter indices by dataset (sorted, deterministic). When
-# per_dataset=false, returns a single all-indices group so downstream code
-# can always iterate `for idxs in groups`.
+# Group emitter indices by dataset: group d holds dataset d, for every d in 1:n_datasets (the
+# numbers SMLMData gives them), and is empty when the dataset has no emitters, so that a
+# vector with one entry per group can be read by dataset number. When per_dataset=false, returns a single all-indices group so
+# downstream code can always iterate `for idxs in groups`.
 function _group_by_dataset(smld::SMLMData.BasicSMLD, per_dataset::Bool)
     n = length(smld.emitters)
     per_dataset || return [collect(1:n)]
-    buckets = Dict{Int,Vector{Int}}()
+    buckets = Dict{Int,Vector{Int}}(d => Int[] for d in 1:smld.n_datasets)
     @inbounds for (i, e) in pairs(smld.emitters)
         push!(get!(() -> Int[], buckets, e.dataset), i)
     end
@@ -135,9 +136,8 @@ function _build_output(smld::SMLMData.BasicSMLD, remove_unclustered::Bool)
 end
 
 # Per-emitter Voronoi cell areas (μm²) for a vector of 2D emitters.
-# Returns `(areas, edges)` where `areas` is a Vector{Float64} of length n in the
-# same order as `emitters`, and `edges` holds the pairs whose clipped cells share a
-# side (_voronoi_cell_areas).
+# Returns `(areas, edges)`, the first two results of _voronoi_cell_areas: a Vector{Float64}
+# of length n in the same order as `emitters`, and the pairs whose clipped cells share a side.
 #
 # Behavior:
 # - n < 3: returns `(fill(NaN, n), nothing)` — no tessellation possible.
@@ -165,7 +165,7 @@ function _voronoi_areas(emitters::AbstractVector{<:SMLMData.AbstractEmitter})
             "Voronoi-density helper: group of $n points contains duplicate " *
             "(x,y) coordinates; deduplicate input localizations before " *
             "calling this backend."))
-    return _voronoi_cell_areas(pts)
+    return _voronoi_cell_areas(pts)[1:2]
 end
 
 # True when two of the points coincide as the Float64 values the cells are computed
@@ -174,8 +174,9 @@ end
 _has_coincident(pts) =
     length(unique(p -> (Float64(p[1]) + 0.0, Float64(p[2]) + 0.0), pts)) < length(pts)
 
-# Clipped Voronoi cell areas (μm²) of distinct 2D points, and the pairs of points whose
-# clipped cells share a side, as sorted edges (i, j), i < j.
+# Clipped Voronoi cell areas (μm²) of distinct 2D points, the pairs of points whose
+# clipped cells share a side, as sorted edges (i, j), i < j, and the Delaunay
+# triangulation they come from (its coordinates are shifted and scaled, see below).
 #
 # The pairs are the Delaunay edges without those whose shared side lies outside the
 # convex hull. Along a straight border of the data (the edge of a field of view) the
@@ -280,7 +281,7 @@ function _voronoi_cell_areas(pts::AbstractVector)
             k > 0 && hypot(w[1] - v[1], w[2] - v[2]) > 1e-12 && push!(edges, minmax(j, k))
         end
     end
-    return (areas, unique!(sort!(edges)))
+    return (areas, unique!(sort!(edges)), tri)
 end
 
 # An insertion order for DelaunayTriangulation that starts from a wide triangle: a

@@ -16,7 +16,7 @@
 #   - H → 0.0 ⇒ regular / lattice-like
 #
 # Per-dataset computation reports the mean H across datasets in `statistic`
-# and the full per-dataset vector in `extras[:hopkins_per_dataset]`.
+# and the full per-dataset vector in `extras[:hopkins_per_dataset]` (entry d for dataset d).
 
 """
     HopkinsConfig(; n_samples=20, random_repeats=1, seed=nothing,
@@ -36,8 +36,8 @@ For each repeat:
 Repeats are averaged.
 
 # Fields
-- `n_samples::Int = 20`: number of reference / sampled points per repeat.
-  Must satisfy `n_samples ≤ n_points` per group.
+- `n_samples::Int = 20`: number of reference / sampled points per repeat. A group
+  with fewer points (inside `region`, when one is given) gives `NaN`.
 - `random_repeats::Int = 1`: number of independent repeats to average. Higher
   values reduce variance at linear cost.
 - `seed::Union{Int,Nothing} = nothing`: when set, seeds an internal `Xoshiro`
@@ -45,26 +45,29 @@ Repeats are averaged.
 - `use_3d::Bool = false`: include the z-coordinate (and use `d=3` in the formula).
 - `per_dataset::Bool = true`: when `true`, compute Hopkins per dataset; the
   reported `statistic` is the mean across datasets and the full per-dataset
-  vector is placed in `extras[:hopkins_per_dataset]`. When `false`, all
+  vector is placed in `extras[:hopkins_per_dataset]`, entry `d` for dataset `d`
+  of `1:n_datasets` (`NaN` for one without localizations). When `false`, all
   emitters are pooled and a single H is returned.
-- `region = nothing`: observation window for the uniform **reference** points
-  (2D only). Hopkins is window-sensitive — sampling references over the data
-  bounding box makes data that is uniform inside a non-convex boundary read as
-  *falsely* clustered. Options: `nothing` → the data bounding box (default); a
+- `region = nothing`: observation window (2D only). Reference points are drawn inside
+  it, and localizations outside it are left out. Hopkins is window-sensitive — sampling
+  references over the data bounding box makes data that is uniform inside a non-convex
+  boundary read as *falsely* clustered. Options: `nothing` → the data bounding box (default); a
   polygon `Vector{NTuple{2,Float64}}` → references are rejection-sampled inside it;
-  a multi-cell mask `Vector{CellPolygon}` → inside its cells (outside their holes);
+  a multi-cell mask `Vector{CellPolygon}` → inside its cells (outside their holes),
+  for each group only those it fills: a cell where its density is below a tenth of
+  that in the cell with most of its localizations is left out, as the mask of several
+  datasets also has the cells of the others;
   `:metadata` → the mask at `smld.metadata["edge_cells"]`, or failing that the
   polygon at `smld.metadata["edge_outer_polygon"]` (both written by
-  `classify_emitters` — the pipeline channel); `Dict(dataset_id => polygon)` →
-  one polygon per dataset (`per_dataset = true`). Incompatible with `use_3d = true`.
+  `classify_emitters` — the pipeline channel); `Dict(dataset_id => polygon)` or
+  `Dict(dataset_id => mask)` → one region per dataset (`per_dataset = true`), needed
+  when datasets are different fields whose cells overlap in coordinates. Incompatible
+  with `use_3d = true`.
   Every polygon and ring needs at least 3 finite vertices, and whenever a group is
   sampled (one too small returns `NaN` first) the region's bounding box and the data
   must together meet the coordinate rule of [`cluster_statistics`](@ref) (finite, at
   most 1e150 from the middle of their range on each axis); otherwise `ArgumentError`.
-  Only the reference points are confined to the region: the sampled real points come
-  from all of the data, so drop the localizations outside the region first. A few
-  percent of sparse localizations outside a uniform region bring `H` down from 0.5 to
-  about 0.25.
+  A group with fewer than `n_samples` localizations inside the region gives `NaN`.
   Reference points are drawn and tested in the data's own coordinates, so their
   precision is that of the coordinates (for lengths above the lower limit of about
   1e-150 µm in [`cluster`](@ref)): a point within rounding of a region edge
@@ -93,21 +96,11 @@ Base.@kwdef struct HopkinsConfig <: AbstractStatisticsConfig
     seed::Union{Int,Nothing} = nothing
     use_3d::Bool = false
     per_dataset::Bool = true
-    region::Union{Nothing,Symbol,Vector{NTuple{2,Float64}},Vector{CellPolygon},Dict{Int,Vector{NTuple{2,Float64}}}} = nothing
+    region::Union{Nothing,Symbol,Vector{NTuple{2,Float64}},Vector{CellPolygon},
+                 Dict{Int,Vector{NTuple{2,Float64}}},Dict{Int,Vector{CellPolygon}}} = nothing
 end
 
-# Reference-region membership + bounding box, for either a single polygon or a
-# multi-cell mask used as a Hopkins observation window.
-_region_contains(region::Vector{NTuple{2,Float64}}, x, y) = _point_in_polygon(x, y, region)
-_region_contains(region::AbstractVector{CellPolygon}, x, y) = in_region(x, y, region)
-
-function _region_bbox(region::Vector{NTuple{2,Float64}})
-    lox = loy = Inf; hix = hiy = -Inf
-    @inbounds for (vx, vy) in region
-        lox = min(lox, vx); hix = max(hix, vx); loy = min(loy, vy); hiy = max(hiy, vy)
-    end
-    return lox, hix, loy, hiy
-end
+# Bounding box of the observation window.
 function _region_bbox(region::AbstractVector{CellPolygon})
     lox = loy = Inf; hix = hiy = -Inf
     @inbounds for cell in region
@@ -118,24 +111,46 @@ function _region_bbox(region::AbstractVector{CellPolygon})
     return lox, hix, loy, hiy
 end
 
+# A cell of the mask counts for a group when the group's density in it is at least this
+# share of that in the cell with most of its localizations.
+const _FILLED_FRAC = 0.1
+
+# The part of the mask that one group of localizations fills, and the localizations in it.
+# A mask made from several datasets also has the cells of the others, where this group has
+# none or a few stray localizations. A reference point there is far from every localization,
+# and H goes to 1 for evenly filled cells.
+function _filled_part(X::Matrix{Float64}, region::Vector{CellPolygon})
+    # The cell of each localization, 0 for none: every localization against every edge, threaded.
+    at = Vector{Int}(undef, size(X, 2))
+    Threads.@threads for i in eachindex(at)
+        at[i] = something(findfirst(c -> _in_cell((X[1, i], X[2, i]), c), region), 0)
+    end
+    n = [count(==(c), at) for c in eachindex(region)]
+    area = [region_area([c]) for c in region]
+    m = argmax(n)
+    filled = [n[c] * area[m] >= _FILLED_FRAC * n[m] * area[c] for c in eachindex(region)]
+    return X[:, [c > 0 && filled[c] for c in at]], region[filled]
+end
+
 # Compute Hopkins H on a single d×n coordinate matrix using a supplied RNG.
-# `region`, when given, is a 2D polygon: reference points are rejection-sampled
-# inside it (the correct observation window) instead of the data bounding box, so
-# data that is uniform but confined to a non-convex domain no longer reads as
-# falsely clustered. Returns NaN when `n < 2`, `n_samples > n`, the sampling
+# `region`, when given, is the observation window (2D): reference points are
+# rejection-sampled inside the cells of it that the data fills (see _filled_part) instead
+# of the data bounding box, and the data outside those is left out, so uniform data in a
+# non-convex domain does not read as clustered and localizations around the domain change
+# nothing. Returns NaN when the points (in
+# region mode, those inside it) are fewer than 2 or than `n_samples`, the sampling
 # envelope is degenerate, or (region mode) a reference point cannot be placed
-# inside the polygon within the attempt cap.
+# inside the region within the attempt cap.
 function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rng;
-                            region::Union{Nothing,Vector{NTuple{2,Float64}},
-                                          Vector{CellPolygon}} = nothing)
+                            region::Union{Nothing,Vector{CellPolygon}} = nothing)
     d, n = size(X)
     (n >= 2 && n_samples <= n) || return NaN
 
     # Reference-sampling envelope: the data bounding box by default, or the region's
-    # bounding box (with rejection back into the region) in region mode. The region
-    # is a single polygon or a multi-cell mask; 2D — use_3d is guarded upstream, so
-    # d == 2 whenever region !== nothing.
+    # bounding box (with rejection back into the region) in region mode, which is 2D:
+    # use_3d is guarded upstream, so d == 2 whenever region !== nothing.
     use_region = region !== nothing
+    pts, window = X, region
     lo = Vector{Float64}(undef, d)
     hi = Vector{Float64}(undef, d)
     if use_region
@@ -156,6 +171,11 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
             throw(ArgumentError(
                 "HopkinsConfig.region: the region's bounding box and the data must together be " *
                 "finite and at most 1e150 from the middle of their range on each axis."))
+        # Both kinds of points come from the region: it is the window of the statistic.
+        pts, window = _filled_part(X, region)
+        n = size(pts, 2)
+        (n >= 2 && n_samples <= n) || return NaN
+        lo[1], hi[1], lo[2], hi[2] = _region_bbox(window)
     end
     extent = hi .- lo
     # Degenerate envelope (zero-extent bbox, or zero-area polygon bbox): uniform
@@ -166,7 +186,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
     # hang; on exhaustion the group's H is NaN.
     max_attempts = use_region ? 1000 : 1
 
-    tree = _kdtree(X)
+    tree = _kdtree(pts)
     Hs = Vector{Float64}(undef, repeats)
 
     # Workspace for sampling n_samples indices without replacement via partial
@@ -186,7 +206,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
                 for _ in 1:max_attempts
                     @inbounds ref[1] = lo[1] + extent[1] * rand(rng)
                     @inbounds ref[2] = lo[2] + extent[2] * rand(rng)
-                    if _region_contains(region, ref[1], ref[2])
+                    if in_region(ref[1], ref[2], window)
                         placed = true
                         break
                     end
@@ -210,7 +230,7 @@ function _hopkins_one_group(X::Matrix{Float64}, n_samples::Int, repeats::Int, rn
         end
         @inbounds for k in 1:n_samples
             j = workspace[k]
-            pt = @view X[:, j]
+            pt = @view pts[:, j]
             # k=2 because the nearest neighbor of a data point in its own tree
             # is itself (distance 0); we want the second-nearest.
             _, dists = _knn(tree, Vector(pt), 2)
@@ -264,11 +284,11 @@ function _check_hopkins_cells(cells::Vector{CellPolygon})
     return nothing
 end
 
-# Resolve cfg.region into one polygon (or nothing) per group, aligned with
-# `groups` (which _group_by_dataset returns in ascending dataset-id order).
+# Resolve cfg.region into one mask (or nothing) per group, a polygon as a mask of one cell,
+# aligned with `groups` (which _group_by_dataset returns in ascending dataset-id order).
 function _resolve_hopkins_regions(smld::SMLMData.BasicSMLD, cfg::HopkinsConfig, groups)
     ng = length(groups)
-    T = Union{Nothing,Vector{NTuple{2,Float64}},Vector{CellPolygon}}
+    T = Union{Nothing,Vector{CellPolygon}}
     r = cfg.region
     r === nothing && return T[nothing for _ in 1:ng]
     if r === :metadata
@@ -286,31 +306,34 @@ function _resolve_hopkins_regions(smld::SMLMData.BasicSMLD, cfg::HopkinsConfig, 
                 "(run classify_emitters upstream); got " *
                 (poly === nothing ? "nothing" : string(typeof(poly)))))
         _check_hopkins_polygon(poly)
-        return T[poly for _ in 1:ng]
+        return T[[CellPolygon(poly)] for _ in 1:ng]
     elseif r isa Vector{CellPolygon}
         isempty(r) && throw(ArgumentError("HopkinsConfig.region MultiCellMask is empty"))
         _check_hopkins_cells(r)
         return T[r for _ in 1:ng]
     elseif r isa Vector{NTuple{2,Float64}}
         _check_hopkins_polygon(r)
-        return T[r for _ in 1:ng]
+        return T[[CellPolygon(r)] for _ in 1:ng]
     elseif r isa Dict
         cfg.per_dataset ||
             throw(ArgumentError("HopkinsConfig.region as a Dict requires per_dataset=true"))
-        ids = sort!(unique(e.dataset for e in smld.emitters))
-        length(ids) == ng ||
-            error("HopkinsConfig.region Dict: dataset-id count ($(length(ids))) ≠ group count ($ng)")
         out = T[nothing for _ in 1:ng]
-        @inbounds for (gi, did) in enumerate(ids)
+        for (gi, idxs) in pairs(groups)
+            isempty(idxs) && continue                 # no localizations, no region needed
+            did = smld.emitters[first(idxs)].dataset
             haskey(r, did) ||
-                throw(ArgumentError("HopkinsConfig.region Dict has no polygon for dataset $did"))
-            _check_hopkins_polygon(r[did])
-            out[gi] = r[did]
+                throw(ArgumentError("HopkinsConfig.region Dict has no region for dataset $did"))
+            cells = r[did] isa Vector{CellPolygon} ? r[did] : [CellPolygon(r[did])]
+            isempty(cells) &&
+                throw(ArgumentError("HopkinsConfig.region Dict: the mask of dataset $did is empty"))
+            _check_hopkins_cells(cells)
+            out[gi] = cells
         end
         return out
     else
         throw(ArgumentError("HopkinsConfig.region: unsupported value of type $(typeof(r)); use " *
-            "nothing, :metadata, a Vector{NTuple{2,Float64}}, or a Dict{Int,Vector{NTuple{2,Float64}}}"))
+            "nothing, :metadata, a polygon Vector{NTuple{2,Float64}}, a mask Vector{CellPolygon}, " *
+            "or a Dict of polygons or masks by dataset"))
     end
 end
 
