@@ -96,7 +96,7 @@ nothing back.
   when `per_dataset = false` it is the single pooled $H$.
 - `info.statistic_name` and `info.algorithm` are both `:hopkins`.
 - `info.extras[:hopkins_per_dataset]` — a `Vector{Float64}` holding the per-dataset
-  $H$ (one entry per group, in dataset order). This key is present only when
+  $H$: entry `d` is dataset `d`, `NaN` for one without localizations. This key is present only when
   `per_dataset = true`; with `per_dataset = false` the `extras` dictionary is
   empty.
 
@@ -174,6 +174,10 @@ With `per_dataset = true`, a `NaN` group is recorded in
 - **`n_samples` relative to group size.** `n_samples` must not exceed the number
   of points in a group; oversized requests yield `NaN` for that group. Smaller
   $m$ gives a noisier estimate, so pair small samples with more repeats.
+- **A handful of localizations.** The value 0.5 for no clustering holds for many
+  localizations. With few, the default window is their own bounding box, which their
+  outermost ones touch, and $H$ comes out too low, however many repeats: two localizations
+  give at most 1/3.
 - **2D / 3D.** The default is 2D ($d = 2$); set `use_3d = true` to include the
   z-coordinate and use $d = 3$ in both the KDTree queries and the distance power.
 

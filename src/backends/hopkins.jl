@@ -16,7 +16,7 @@
 #   - H → 0.0 ⇒ regular / lattice-like
 #
 # Per-dataset computation reports the mean H across datasets in `statistic`
-# and the full per-dataset vector in `extras[:hopkins_per_dataset]`.
+# and the full per-dataset vector in `extras[:hopkins_per_dataset]` (entry d for dataset d).
 
 """
     HopkinsConfig(; n_samples=20, random_repeats=1, seed=nothing,
@@ -45,7 +45,8 @@ Repeats are averaged.
 - `use_3d::Bool = false`: include the z-coordinate (and use `d=3` in the formula).
 - `per_dataset::Bool = true`: when `true`, compute Hopkins per dataset; the
   reported `statistic` is the mean across datasets and the full per-dataset
-  vector is placed in `extras[:hopkins_per_dataset]`. When `false`, all
+  vector is placed in `extras[:hopkins_per_dataset]`, entry `d` for dataset `d`
+  (`NaN` for one without localizations). When `false`, all
   emitters are pooled and a single H is returned.
 - `region = nothing`: observation window (2D only). Reference points are drawn inside
   it, and localizations outside it are left out. Hopkins is window-sensitive — sampling
@@ -316,11 +317,10 @@ function _resolve_hopkins_regions(smld::SMLMData.BasicSMLD, cfg::HopkinsConfig, 
     elseif r isa Dict
         cfg.per_dataset ||
             throw(ArgumentError("HopkinsConfig.region as a Dict requires per_dataset=true"))
-        ids = sort!(unique(e.dataset for e in smld.emitters))
-        length(ids) == ng ||
-            error("HopkinsConfig.region Dict: dataset-id count ($(length(ids))) ≠ group count ($ng)")
         out = T[nothing for _ in 1:ng]
-        @inbounds for (gi, did) in enumerate(ids)
+        for (gi, idxs) in pairs(groups)
+            isempty(idxs) && continue                 # no localizations, no region needed
+            did = smld.emitters[first(idxs)].dataset
             haskey(r, did) ||
                 throw(ArgumentError("HopkinsConfig.region Dict has no region for dataset $did"))
             cells = r[did] isa Vector{CellPolygon} ? r[did] : [CellPolygon(r[did])]

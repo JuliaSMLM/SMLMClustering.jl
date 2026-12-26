@@ -115,7 +115,7 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test even(H(smld; region = :metadata))                  # both 1.0 up to 0.4.5 without the few
         @test even(H(smld; region = info.cells))
         # Also after the other field is taken out.
-        @test even(H(@filter(smld, dataset == 1); region = :metadata))
+        @test even(H(@filter(smld, dataset == 1); region = :metadata)[1])
         # A dimmer cell of the same field counts, down to a tenth of the density.
         two = info.cells
         @test only(H(_make_2d_smld([disc(8000, 5.0, 1); disc(1600, 14.0, 1)]); region = two)) > 0.58
@@ -130,6 +130,26 @@ include(joinpath(@__DIR__, "long", "utils", "helpers.jl"))
         @test H(smld; region = masks) == H(smld; region = Dict(d => masks[d][1].outer for d in 1:2))
         @test_throws ArgumentError H(smld; region = Dict(1 => masks[1]))
         @test_throws ArgumentError H(smld; region = Dict(1 => masks[1], 2 => CellPolygon[]))
+    end
+
+    @testset "values by dataset number" begin
+        # Dataset 1 even, 3 clustered, 2 and 4 without localizations.
+        rng = Xoshiro(33)
+        smld = _make_2d_smld([[(5 * rand(rng), 5 * rand(rng), 1) for _ in 1:400];
+                              _blob(rng, 2.0, 2.0, 0.05, 200; dataset = 3); _blob(rng, 3.0, 3.0, 0.05, 200; dataset = 3)];
+                             n_datasets = 4)
+        cfg(; kw...) = HopkinsConfig(; n_samples = 100, random_repeats = 10, seed = 1, kw...)
+        _, info = cluster_statistics(smld, cfg())
+        h = info.extras[:hopkins_per_dataset]
+        @test length(h) == 4                                             # 2 up to 0.4.5
+        @test 0.4 < h[1] < 0.6 && h[3] > 0.95 && isnan(h[2]) && isnan(h[4])
+        @test info.statistic == (h[1] + h[3]) / 2
+        # A dataset without localizations needs no region.
+        field = [(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)]
+        _, info = cluster_statistics(smld, cfg(region = Dict(1 => field, 3 => field)))
+        @test isnan.(info.extras[:hopkins_per_dataset]) == [false, true, false, true]
+        none = cluster_statistics(_make_2d_smld(Tuple{Float64,Float64,Int}[]; n_datasets = 2), cfg())[2]
+        @test isnan(none.statistic) && length(none.extras[:hopkins_per_dataset]) == 2
     end
 
 end

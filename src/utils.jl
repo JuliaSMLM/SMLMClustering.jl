@@ -88,13 +88,14 @@ function _pairwise_distances(X::Matrix{Float64})
     return D
 end
 
-# Group emitter indices by dataset (sorted, deterministic). When
-# per_dataset=false, returns a single all-indices group so downstream code
-# can always iterate `for idxs in groups`.
+# Group emitter indices by dataset: group d holds dataset d, for every d in 1:n_datasets, and
+# is empty when the dataset has no emitters, so that a vector with one entry per group can be
+# read by dataset number. When per_dataset=false, returns a single all-indices group so
+# downstream code can always iterate `for idxs in groups`.
 function _group_by_dataset(smld::SMLMData.BasicSMLD, per_dataset::Bool)
     n = length(smld.emitters)
     per_dataset || return [collect(1:n)]
-    buckets = Dict{Int,Vector{Int}}()
+    buckets = Dict{Int,Vector{Int}}(d => Int[] for d in 1:smld.n_datasets)
     @inbounds for (i, e) in pairs(smld.emitters)
         push!(get!(() -> Int[], buckets, e.dataset), i)
     end
