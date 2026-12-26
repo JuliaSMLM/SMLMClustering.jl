@@ -235,7 +235,7 @@ include(joinpath(@__DIR__, "utils", "helpers.jl"))
 
         gaussians = calibrate_regime_gaussians(cal_smld; n_regimes = 2,
                                                 density_estimator = :voronoi)
-        @test keys(gaussians) == (:means, :vars, :weights)
+        @test keys(gaussians) == (:means, :vars, :weights, :measured)
         @test length(gaussians.means) == 2
         @test issorted(gaussians.means)
         @test all(>(0), gaussians.vars)

@@ -130,7 +130,7 @@ scale it lives at.
 | field | default | unit | meaning |
 |---|---|---|---|
 | `n_regimes` | `2` | — | number of density regimes (`≥ 2`); regime 1 is background/noise, `≥ 2` is foreground |
-| `regime_thresholds` | `nothing` | log-density | optional explicit hard-bin thresholds, length `n_regimes - 1`, sorted ascending; bypasses GMM (borderline points cannot be rescued by neighbors) |
+| `regime_thresholds` | `nothing` | log-density | optional explicit hard-bin thresholds, length `n_regimes - 1`, sorted ascending; bypasses GMM (borderline points cannot be rescued by neighbors, unless `smoothness_lambda` times the number of disagreeing ones exceeds `10^6`) |
 | `regime_gaussians` | `nothing` | log-density | optional calibrated soft emission model `(means, vars, weights)`; bypasses GMM but keeps soft unaries so the Potts prior can still flip borderline points |
 | `density_estimator` | `:voronoi` | — | `:voronoi` = `1/cell-area`; `:knn` = `k` over the area of the circle to the `k`-th neighbor |
 | `density_k` | `20` | — | `k` for the kNN density estimator (`:knn` only); larger `k` → lower variance, more boundary blur; recommended 10–50 |
@@ -183,10 +183,10 @@ cfg = MRFDensityClusterConfig(
 ```
 
 `calibrate_regime_gaussians(smld; n_regimes=2, density_estimator=:knn, density_k=20,
-per_dataset=true)` returns the `(means, vars, weights)` NamedTuple in log-density space, ready to
-pass as `regime_gaussians`. `calibrate_regime_thresholds(smld; n_regimes=2,
+per_dataset=true)` returns the `(means, vars, weights, measured)` NamedTuple in log-density space,
+ready to pass as `regime_gaussians`; `measured` holds the settings of the density. `calibrate_regime_thresholds(smld; n_regimes=2,
 density_estimator=:knn, density_k=20, per_dataset=true)` is a thin wrapper that returns instead a
-`Vector{Float64}` of length `n_regimes - 1`, ready to pass as
+vector of length `n_regimes - 1`, which also carries those settings, ready to pass as
 `regime_thresholds`: analytic Bayes decision boundaries between consecutive
 components along the upper envelope of their weighted densities, each regime one
 interval of log-density in mean order. A boundary can lie outside the two means.
@@ -196,6 +196,14 @@ remove gets an empty regime; for the first or last regime that makes a threshold
 `-Inf` or `Inf`. With equal variances the thresholds are exactly the Bayes
 classifier; with unequal variances they are an interval approximation to it. The
 rules are stated once, in the [`calibrate_regime_thresholds`](@ref) docstring.
+
+**State the density estimator in both.** A level means what the estimator measures. The
+calibration functions default to `density_estimator = :knn` and the config to `:voronoi`, so
+the two defaults do not belong together, and `cluster` warns when the settings differ (up to
+0.4.5 it did not). In six simulated fields with 20 patches 6 times denser than the background,
+levels learned with the default of the calibration gave 73 to 93 clusters with the default of
+the config. With `:voronoi` in both there were 51 to 64, and with `:knn` in both 14 to 19 (some
+patches overlap).
 
 Before 0.4.4 a sign error in the log-variance term moved every threshold off the
 Bayes boundary whenever the two variances differed, so localizations near it fell
@@ -221,8 +229,8 @@ MRF-specific results are stamped onto `smld_out.metadata` (HDBSCAN-style):
 | key | type | meaning |
 |---|---|---|
 | `"mrf_regime_per_emitter"` | `Vector{Int}` | per-emitter regime in `0..n_regimes`, original emitter order; `0` = ungroupable (group `< 3` points or too few valid densities), `1` = lowest density / background, `n_regimes` = highest density. On GMM failure all valid emitters fall back to regime `1`, so the group yields no clusters. |
-| `"mrf_lambda_used"` | `Vector{Float64}` | per-group `λ` actually used (auto or explicit), in dataset-group order; `NaN` for skipped groups |
-| `"mrf_regime_means"` | `Vector{Vector{Float64}}` | per-group GMM component means in log-density space (sorted ascending); a vector of `NaN`s of length `n_regimes` when `regime_thresholds` was supplied (signals "manual hard binning, no fit"); calibrated means when `regime_gaussians` was supplied |
+| `"mrf_lambda_used"` | `Vector{Float64}` | per-group `λ` actually used (auto or explicit), entry `d` for dataset `d` with `per_dataset`; `NaN` for skipped groups and datasets without localizations |
+| `"mrf_regime_means"` | `Vector{Vector{Float64}}` | per-group GMM component means in log-density space (sorted ascending), in the same order; a vector of `NaN`s of length `n_regimes` when `regime_thresholds` was supplied (signals "manual hard binning, no fit"); calibrated means when `regime_gaussians` was supplied |
 
 **Foreground → clusters.** Emitters with regime `≥ 2` form the foreground;
 connected components on that foreground (over the neighbor graph) become the
@@ -273,7 +281,7 @@ at low contrast (ratio `< 2×`) prefer voronoi-GMM or calibrated soft emissions.
 is below 2×. This skips per-ROI GMM degeneracy while keeping soft unary costs,
 so the MRF can still fill borderline interior points. Hard `regime_thresholds`
 also stabilize low-contrast data but forfeit neighbor-rescue (the `10^6`
-penalty dwarfs the pairwise term).
+penalty dwarfs the pairwise term, unless `smoothness_lambda` is set to 10^5 or more).
 
 **kNN ball-radius bound.** The kNN estimator assumes its ball radius
 `r_k ≈ √(k/(πρ))` is smaller than the structure half-width; otherwise the ball
@@ -322,7 +330,9 @@ peak at k = 15–20, so the `density_k=20` default is robust.
   regime after 100 steps, and 61 to 64% with the settled fit. With kNN densities the two agreed.
 - **GMM-failure fallback.** If the EM fit collapses (variance collapse,
   all-equal densities, component starvation) the group's valid emitters fall
-  back to regime 1 (background) and contribute no clusters.
+  back to regime 1 (background) and contribute no clusters, and the calibration
+  functions raise an error. Localizations on a regular grid do this: many have exactly
+  the same density.
 - **Localizations much sparser than the background** get the lowest regime, unless a denser one
   wins at every density. Up to 0.4.5 the
   soft models (the automatic fit and `regime_gaussians`) could give them the highest one: in a

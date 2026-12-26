@@ -173,8 +173,8 @@ background. No global ε, no per-dataset density tuning.
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `n_regimes` | `Int` | `2` | Number of density regimes (lowest = noise/background) |
-| `regime_thresholds` | `Union{Nothing, Vector{Float64}}` | `nothing` | Optional explicit log-density thresholds (length `n_regimes - 1`, sorted asc); hard-bins labels and bypasses GMM |
-| `regime_gaussians` | `Union{Nothing, NamedTuple}` | `nothing` | Optional calibrated `(means, vars, weights)` Gaussian emissions in log-density space; bypasses GMM while preserving soft unaries. `calibrate_regime_gaussians(smld; per_dataset=true, ...)` fits them, with the densities of each dataset measured by itself |
+| `regime_thresholds` | `Union{Nothing, AbstractVector{Float64}}` | `nothing` | Optional explicit log-density thresholds (length `n_regimes - 1`, sorted asc); hard-bins labels and bypasses GMM. `calibrate_regime_thresholds(smld; density_estimator=:knn, density_k=20, per_dataset=true, ...)` fits them |
+| `regime_gaussians` | `Union{Nothing, NamedTuple}` | `nothing` | Optional calibrated `(means, vars, weights)` Gaussian emissions in log-density space; bypasses GMM while preserving soft unaries. `calibrate_regime_gaussians(smld; per_dataset=true, ...)` fits them, with the densities of each dataset measured by itself. Both calibrations default to `:knn` and this config to `:voronoi`; they carry their settings, and `cluster` warns when the config's differ |
 | `density_estimator` | `Symbol` | `:voronoi` | Per-emitter density estimator: `:voronoi` or `:knn` |
 | `density_k` | `Int` | `20` | k for `density_estimator=:knn` |
 | `smoothness_lambda` | `Union{Nothing, Float64}` | `nothing` | MRF smoothness weight; when `nothing`, auto-tuned per group via MAD of unary range |
@@ -189,7 +189,7 @@ background. No global ε, no per-dataset density tuning.
 
 **Validation:** `n_regimes >= 2`, at most one of `regime_thresholds` /
 `regime_gaussians` set, `regime_thresholds` (when set) length =
-`n_regimes - 1` and sorted ascending, `regime_gaussians` (when set) has sorted
+`n_regimes - 1`, sorted ascending and not `NaN`, `regime_gaussians` (when set) has sorted
 finite means plus positive variances/weights, `density_estimator in
 (:voronoi, :knn)`, `density_k >= 1`, `graph_kind in (:delaunay, :knn)`,
 `inference === :icm`, `graph_k >= 1`, `icm_iters >= 1`, `min_points >= 1`,
@@ -207,8 +207,8 @@ to `DBSCANConfig` or `HierarchicalConfig`.
 | Key | Type | Meaning |
 |-----|------|---------|
 | `"mrf_regime_per_emitter"` | `Vector{Int}` | Per-emitter regime 0..`n_regimes` (0 = ungroupable, 1 = lowest density, `n_regimes` = highest), in original emitter order |
-| `"mrf_lambda_used"` | `Vector{Float64}` | Per-group λ actually used (auto or explicit), in `_group_by_dataset` order |
-| `"mrf_regime_means"` | `Vector{Vector{Float64}}` | Per-group Gaussian means (sorted ascending, log-density space). When hard `regime_thresholds` were provided, the per-group entry is filled with `NaN`s |
+| `"mrf_lambda_used"` | `Vector{Float64}` | Per-group λ actually used (auto or explicit); with `per_dataset`, entry `d` for dataset `d` (`NaN` for one without localizations) |
+| `"mrf_regime_means"` | `Vector{Vector{Float64}}` | Per-group Gaussian means (sorted ascending, log-density space), in the same order. When hard `regime_thresholds` were provided, the per-group entry is filled with `NaN`s |
 
 **Constructor:**
 ```julia
@@ -422,7 +422,7 @@ descriptive key. Hopkins per-dataset vector goes under `:hopkins_per_dataset`.
 
 **Returned info:**
 - `statistic`: mean H across datasets when `per_dataset=true`, single H when `false`.
-- `extras[:hopkins_per_dataset]`: `Vector{Float64}` of per-dataset H (only populated when `per_dataset=true`).
+- `extras[:hopkins_per_dataset]`: `Vector{Float64}` of per-dataset H, entry `d` for dataset `d`, `NaN` for one without localizations (only populated when `per_dataset=true`).
 
 **Interpretation:**
 - `H ≈ 0.5` — uniform / Poisson-consistent
