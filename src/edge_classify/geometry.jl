@@ -208,10 +208,13 @@ end
 
 # Relative-density gate: of cell indices `idx`, keep those whose neighbor count
 # within `r_um` is at least `frac × median(count)`. Removes isolated outlier
-# whiskers without erasing genuine low-density cells (the cutoff is relative to the
-# cell's own median, so it self-scales with density). `frac <= 0` disables it.
-function _relative_core_filter(x::Vector{Float64}, y::Vector{Float64},
-                               idx::Vector{Int}, r_um::Float64, frac::Float64)
+# whiskers without erasing genuine low-density cells: the cutoff is relative to the
+# median of the cell, so it scales with its density. Cells are the groups connected by
+# steps of at most `r_um` whose area is at least `min_cell_frac` of the largest; a smaller
+# group cannot become a cell of the mask and is judged by the median of the field. `frac <= 0`
+# disables the gate.
+function _relative_core_filter(x::Vector{Float64}, y::Vector{Float64}, idx::Vector{Int},
+                               r_um::Float64, frac::Float64, min_cell_frac::Float64)
     (frac <= 0 || length(idx) < 3) && return idx
     m = length(idx)
     X = Matrix{Float64}(undef, 2, m)
@@ -219,12 +222,34 @@ function _relative_core_filter(x::Vector{Float64}, y::Vector{Float64},
         X[1, k] = x[idx[k]]; X[2, k] = y[idx[k]]
     end
     tree = _kdtree(X)
-    cnt = Vector{Int}(undef, m)
-    @inbounds for k in 1:m
-        cnt[k] = length(NearestNeighbors.inrange(tree, view(X, :, k), r_um)) - 1
+    cnt = zeros(Int, m)
+    group = zeros(Int, m)
+    n_groups = 0
+    for first_member in 1:m
+        group[first_member] == 0 || continue
+        group[first_member] = n_groups += 1
+        members = [first_member]
+        for k in members                  # grows while it is walked
+            near = NearestNeighbors.inrange(tree, view(X, :, k), r_um)
+            cnt[k] = length(near) - 1
+            for j in near
+                group[j] == 0 && (group[j] = n_groups; push!(members, j))
+            end
+        end
     end
-    thr = frac * median(cnt)
-    return Int[idx[k] for k in 1:m if cnt[k] >= thr]
+    # One localization among c within r_um stands for the share 1/c of that disc's area.
+    area = zeros(n_groups)
+    for k in 1:m
+        area[group[k]] += 1 / (cnt[k] + 1)
+    end
+    cells = findall(>=(min_cell_frac * maximum(area)), area)
+    thr = fill(frac * median(cnt), n_groups)
+    if length(cells) > 1
+        for g in cells
+            thr[g] = frac * median(cnt[group .== g])
+        end
+    end
+    return Int[idx[k] for k in 1:m if cnt[k] >= thr[group[k]]]
 end
 
 # A boundary segment a→b is a field-of-view CUT (not a real membrane) when BOTH

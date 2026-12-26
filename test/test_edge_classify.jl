@@ -395,4 +395,20 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         end
     end
 
+    @testset "a dim cell beside a bright one" begin
+        # Discs of radius 1.5 µm with their centers 5 µm apart, one 12 times dimmer than the other.
+        rng = Xoshiro(43)
+        disc(n, R, cx, cy) = [(cx + r * cos(t), cy + r * sin(t)) for (r, t) in ((R * sqrt(rand(rng)), 2π * rand(rng)) for _ in 1:n)]
+        bright, dim = disc(36_000, 1.5, 2.5, 5.0), disc(3_000, 1.5, 7.5, 5.0)
+        info = classify_emitters(first.([bright; dim]), last.([bright; dim]), OuterPolygonConfig(); fov_um = _FOV)
+        @test length(info.cells) == 2                                    # 1 up to 0.4.5
+        @test mean(in_cell(info)[(length(bright) + 1):end]) > 0.95
+        # A small group beside a cell is still judged by the median of the field, and dropped.
+        filter_ = SMLMClustering.EdgeClassify._relative_core_filter
+        pts = [bright; disc(200, 0.2, 5.0, 5.0)]
+        kept(min_cell_frac) = filter_(first.(pts), last.(pts), collect(eachindex(pts)), 0.6, 0.1, min_cell_frac)
+        @test kept(1 / 3) == eachindex(bright)
+        @test kept(0.0) == eachindex(pts)                                # any group may be a cell
+    end
+
 end

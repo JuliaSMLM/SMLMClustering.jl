@@ -93,7 +93,8 @@ function _classify(x::Vector{Float64}, y::Vector{Float64}, fov::NTuple{4,Float64
         "$(method_name(cfg)): density/footprint gate produced no cell points; " *
         "cloud too sparse or parameters too strict"))
 
-    idx = _relative_core_filter(x, y, idx0, cfg.core_radius_nm / 1000, cfg.core_frac)
+    idx = _relative_core_filter(x, y, idx0, cfg.core_radius_nm / 1000, cfg.core_frac,
+                                cfg.min_cell_frac)
     length(idx) >= 3 || throw(ErrorException(
         "$(method_name(cfg)): too few cell points after the relative-density gate " *
         "(core_frac=$(cfg.core_frac)); cloud too sparse"))

@@ -39,8 +39,10 @@ config-specific:
 
 1. **Cell gate** — decide which localizations are cell vs. empty coverslip (per-config, below).
 2. **Relative-density gate** — drop isolated outlier whiskers whose local count is below
-   `core_frac ×` the cell median (relative, so it self-scales with density; `0`
-   disables it).
+   `core_frac ×` the median of their cell (relative, so it self-scales with density; `0`
+   disables it). Here a cell is a group of localizations connected by steps of at most
+   `core_radius_nm`, with at least `min_cell_frac` of the area of the largest group; smaller
+   groups are judged by the median of the field.
 3. **Multi-scale adaptive alpha-shape** — build boundary loops with a per-triangle α (below).
 4. **Multi-cell mask** — group the loops into cells with `build_mask`.
 5. **Per-emitter labeling** — `:interior` inside a cell, `:membrane` within `membrane_nm`
@@ -135,7 +137,7 @@ Fixed multi-K k-NN density gate → multi-scale alpha-shape mask → point-in-re
 | `fov_trunc_tol_nm` | 150 | nm | FOV-truncation detection tolerance |
 | `k_list` | `(16, 128)` | — | k-NN K values for the multi-K density gate (intersection) |
 | `rho_k_thresh` | 200 | µm⁻² | per-K density gate threshold |
-| `core_frac` | 0.10 | — | relative-density gate: drop < frac × median (`0` disables) |
+| `core_frac` | 0.10 | — | relative-density gate: drop < frac × the cell's median (`0` disables) |
 | `core_radius_nm` | 600 | nm | relative-gate neighborhood radius |
 | `alpha_adaptive` | `true` | — | multi-scale α (local carver ∩ per-cell envelope) |
 | `alpha_knn` | 10 | — | k for the adaptive-α length scale; should exceed the localizations per molecule |
@@ -207,6 +209,15 @@ bins.) Finally every localization — not just the ones above threshold — is r
 the footprint: a point is kept for the mask iff its bin is occupied or enclosed, which is what
 adds back the interior localizations the density gate had dropped. That surviving subset is
 what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then built on.
+
+!!! warning "A dimmer cell beside a bright one"
+    The densest mode of the whole field is taken for the cell, so a neighbor that is dimmer can
+    be lost, without a message. In simulated fields of two cells, one 1.5 times dimmer than the
+    other was kept, one 2 times dimmer lost up to a fifth of its localizations, and one 3 times
+    dimmer was `:outside` altogether. Cut such a field into one part for each cell
+    (`filter_roi` of SMLMData), or use `OuterPolygonConfig`, which has an absolute limit:
+    there cells up to 9 times dimmer keep 99 % of their localizations, as long as they have about
+    twice the density `rho_k_thresh`.
 
 !!! warning "Surroundings that are not much less dense than the cell"
     The outline can take in the surroundings, and an outline much larger than the cell is the
