@@ -183,11 +183,15 @@ anchors on the **cell mode** and finds that mode's **left base**: it smooths the
 plain `argmax`, so a field that is mostly background can latch onto the wrong mode) — and
 walks left down that mode's flank to the first bin whose smoothed count has dropped below
 `valley_floorfrac` (5 %) of the peak height. Converting that bin's log-density back to linear
-gives the threshold ρ_thr (`= 10^leftbase − 1`), but never more than half the density of the
-mode: at a straight edge half of the circle around a localization is empty, so the density there
-is half the interior's, and when no localization in the field is isolated (data filtered for
-isolated points, a region cut out of a cell) the left base sits above that and would cut the rim
-off. Localizations with ρ ≥ ρ_thr are kept as cell. **This is the core idea:** ρ_thr is read off
+gives the threshold ρ_thr (`= 10^leftbase − 1`). With next to nothing around the cell, ρ_thr is at
+most half the density of the mode: at a straight edge half of the circle around a localization is
+empty, so the density there is half the interior's, and the left base can sit above that and would
+cut the rim off (data filtered for isolated points, a region cut out of a cell). Localizations
+around the cell raise the density at its edge, and there the left base alone is used: half the
+mode's density is then reached only outside the cell. What is around the cell is read from the
+localizations with less than a fifth of the mode's density: it counts when they are more than one
+in 1000 and the lower quartile of their densities is at least 1/50 of the mode's.
+Localizations with ρ ≥ ρ_thr are kept as cell. **This is the core idea:** ρ_thr is read off
 each field's own density distribution instead of being fixed in advance, so a denser cell or a
 dimmer acquisition shifts the cell mode and its left base tracks it — no per-cell tuning.
 (`OuterPolygonConfig`, by contrast, applies an *absolute* k-NN threshold you must set for your
@@ -229,16 +233,26 @@ what the multi-scale alpha-shape mask (shared with `OuterPolygonConfig`) is then
 
     | cell | 2 times less dense | 3 times | 5 times | 10 times | 20 times |
     |---|---|---|---|---|---|
-    | 1000 molecules per µm², each localized once | 80 to 99 % | 6 % | 4 % | 3 % | 2 % |
+    | 1000 molecules per µm², each localized once | 80 to 99 % | 2 % | 2 % | 2 % | 2 % |
     | 100 molecules per µm², 10 localizations each on average | 98 % | 92 to 97 % | 76 to 89 % | 22 to 42 % | 1 to 2 % |
 
-    The few percent lie within about 0.2 µm of the edge. At 300 molecules per µm², 5 times less
+    The few percent lie beside the edge. At 300 molecules per µm², 5 times less
     dense is enough. With `alpha_knn = 5` the second row reads 4 to 16 % at 5 times and 4 to 8 %
     at 10 times, but parts of the cell are lost. (0.4.4 took in at most 3 % from 3 times on, and
     kept 22 to 70 % of such a cell.) Raising `core_frac` to
     0.5 keeps such surroundings out (3 to 6 % at 5 times, 1 to 3 % at 10 times), at the price of a
     dim side of the cell: where a cell gets 5 times less dense from one side to the other, half of
     the localizations in its dim quarter are then lost.
+
+!!! note "Surroundings cost some of the membrane class"
+    With localizations around the cell the outline runs a little outside the edge, and part of
+    the rim is called `:interior`. Share of the localizations within 100 nm of the true edge that
+    get `:membrane`, in a simulated round cell of 4 µm radius with 1000 molecules per µm², each
+    localized once:
+
+    | nothing around | 1 to 50 localizations | 50 times less dense | 20 times | 10 times | 5 times | 3 times |
+    |---|---|---|---|---|---|---|
+    | 100 % | 97 to 99 % | 92 % | 87 % | 79 % | 65 % | 54 % |
 
 The defaults (notably `alpha_nm = 600`, vs. the polygon default of 300) are tuned for dSTORM
 membrane data, so a bare `KdeValleyConfig()` is the intended entry point.
@@ -251,7 +265,7 @@ membrane data, so a bare `KdeValleyConfig()` is the intended entry point.
 | `sigma_nm` | 150 | nm | Gaussian-KDE bandwidth σ |
 | `rmax_sigma` | 3.0 | — | KDE range-query cutoff in units of σ |
 | `valley_nbins` | 140 | — | log-density histogram bins for the left-base threshold |
-| `valley_floorfrac` | 0.05 | — | left-base cutoff as a fraction of the dominant-mode peak; raising it lifts the density cutoff only up to half the peak's density |
+| `valley_floorfrac` | 0.05 | — | left-base cutoff as a fraction of the dominant-mode peak; with next to nothing around the cell the density cutoff is at most half the peak's density, whatever this is |
 | `valley_smooth` | 4 | bins | ± window for histogram smoothing |
 | `footprint_bin_um` | 0.2 | µm | raster bin for the footprint fill (finite, > 0; at most 2^26 bins) |
 | `footprint_closing_px` | 3 | px | neck-sealing dilation radius for the flood-fill |
@@ -369,4 +383,5 @@ straddles its edge. Diagnostic only — it does not change `class`. Returns a
   et al., "SR-Tesseler", *Nat. Methods* 12, 1065–1071 (2015),
   [doi:10.1038/nmeth.3579](https://doi.org/10.1038/nmeth.3579) — density from Voronoi
   cells, cut at a multiple of the mean density; `KdeValleyConfig` cuts a kernel density
-  at the left base of the cell's peak in its distribution, or at half that peak's density.
+  at the left base of the cell's peak in its distribution, or at half that peak's density when
+  next to nothing lies around the cell.

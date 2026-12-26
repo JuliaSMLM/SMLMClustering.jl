@@ -370,7 +370,21 @@ const _FOV = (0.0, 10.0, 0.0, 10.0)
         n = 30_000
         info = classify_emitters(10 .* rand(rng, n), 10 .* rand(rng, n), KdeValleyConfig(); fov_um = _FOV)
         @test all(in_cell(info))
-        # The cutoff: the left base of the peak, but at most half the density there.
+        # The limit holds with nothing or next to nothing around the cell, whatever a few
+        # localizations at its corners read, and not with surroundings 10 times less dense.
+        # (The peak of this narrow mode is read up to 15 % off.)
+        cutoff(low...) = SMLMClustering.EdgeClassify._kde_cutoff(
+            [1000 .+ 50 .* randn(Xoshiro(42), 5000); low...], KdeValleyConfig()) / 1000
+        @test 0.4 < cutoff() < 0.6
+        @test 0.4 < cutoff(fill(200.0, 5)) < 0.6                    # corners
+        @test 0.4 < cutoff(fill(2.0, 500), fill(200.0, 100)) < 0.6  # 1/500, and points beside the rim
+        @test cutoff(fill(100.0, 500)) > 0.75
+        # A second cell with half the density, nothing around: its rim is not taken for surroundings.
+        two = [disc(ρ, 0, 2.2) for ρ in (1000.0, 500.0)]
+        x = [first.(two[1]) .- 2.5; first.(two[2]) .+ 2.5]; y = [last.(two[1]); last.(two[2])]
+        info = classify_emitters(x, y, KdeValleyConfig(); fov_um = _FOV)
+        @test mean(in_cell(info)[(length(two[1]) + 1):end]) > 0.7
+        # The left base of the peak.
         base, peak = SMLMClustering.EdgeClassify._kde_leftbase([zeros(100); fill(2.0, 1000)])
         @test base < peak
         @test peak ≈ 2 atol = 0.05

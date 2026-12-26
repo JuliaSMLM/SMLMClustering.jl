@@ -19,7 +19,7 @@ Base.@kwdef struct ClusterPlotConfig <: SMLMData.AbstractSMLMConfig
     colormap        :: Symbol   = :inferno  # colormap applied to the Gaussian density image
     scalebar        :: Bool     = false     # draw a physical scale bar on the rendered image
     scalebar_length :: Float64  = 1.0       # μm — explicit length
-    render_strategy :: Any      = nothing   # background rendering strategy; nothing = SMLMRender's GaussianRender()
+    render_strategy :: Any      = nothing   # background rendering strategy; nothing = SMLMRender's GaussianRender(); CircleRender() and EllipseRender() need color_by
     color_by        :: Union{Symbol, Nothing} = nothing  # field to color localizations by; :id colors by cluster (with categorical = true and a colormap such as :tab20)
     categorical     :: Bool     = false     # treat color_by field as categorical
 

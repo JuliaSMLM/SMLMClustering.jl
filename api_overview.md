@@ -578,7 +578,7 @@ OuterPolygonConfig(alpha_nm=400.0, rho_k_thresh=50.0)
 ### `KdeValleyConfig <: AbstractEdgeClassifyConfig`
 
 **Source:** `src/edge_classify/classify.jl` + `src/edge_classify/gates.jl`
-**Algorithm:** Gaussian-KDE density → background/cell valley threshold, at most half the cell's typical density → footprint fill → the same mask pipeline on the footprint subset. Adapts to each field of view.
+**Algorithm:** Gaussian-KDE density → background/cell valley threshold (at most half the cell's typical density when next to nothing is around it) → footprint fill → the same mask pipeline on the footprint subset. Adapts to each field of view.
 **Library:** NearestNeighbors.jl, AdaptivePredicates.jl (built-in pure-Julia Delaunay), Statistics
 
 **Extra fields:** `sigma_nm`=150, `rmax_sigma`=3.0, `valley_nbins`=140, `valley_floorfrac`=0.05, `valley_smooth`=4, `footprint_bin_um`=0.2, `footprint_closing_px`=3. Note `alpha_nm`=600 (`OuterPolygonConfig`: 300).

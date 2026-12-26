@@ -50,8 +50,8 @@ end
                     fov_trunc_tol_nm=150, sigma_nm=150, ...)
 
 Adaptive density-valley gate for dSTORM data. Gates on the per-FOV KDE density valley
-(threshold-free, no per-cell tuning), at no more than half the typical density of the cell,
-which is what is left at its edge. The defaults are tuned for dSTORM membrane data
+(threshold-free, no per-cell tuning). With next to nothing around the cell the cutoff is at
+most half the typical density of the cell, which is what is left at its edge. The defaults are tuned for dSTORM membrane data
 — notably `alpha_nm = 600` (vs. the polygon default of 300) — so a bare
 `KdeValleyConfig()` is the intended entry point. `footprint_bin_um` must be finite
 and positive, and the footprint raster (bins of `footprint_bin_um` spanning the
