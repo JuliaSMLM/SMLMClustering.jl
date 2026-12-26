@@ -174,7 +174,7 @@ background. No global ε, no per-dataset density tuning.
 |-------|------|---------|---------|
 | `n_regimes` | `Int` | `2` | Number of density regimes (lowest = noise/background) |
 | `regime_thresholds` | `Union{Nothing, Vector{Float64}}` | `nothing` | Optional explicit log-density thresholds (length `n_regimes - 1`, sorted asc); hard-bins labels and bypasses GMM |
-| `regime_gaussians` | `Union{Nothing, NamedTuple}` | `nothing` | Optional calibrated `(means, vars, weights)` Gaussian emissions in log-density space; bypasses GMM while preserving soft unaries |
+| `regime_gaussians` | `Union{Nothing, NamedTuple}` | `nothing` | Optional calibrated `(means, vars, weights)` Gaussian emissions in log-density space; bypasses GMM while preserving soft unaries. `calibrate_regime_gaussians(smld; per_dataset=true, ...)` fits them, with the densities of each dataset measured by itself |
 | `density_estimator` | `Symbol` | `:voronoi` | Per-emitter density estimator: `:voronoi` or `:knn` |
 | `density_k` | `Int` | `20` | k for `density_estimator=:knn` |
 | `smoothness_lambda` | `Union{Nothing, Float64}` | `nothing` | MRF smoothness weight; when `nothing`, auto-tuned per group via MAD of unary range |
@@ -415,9 +415,9 @@ descriptive key. Hopkins per-dataset vector goes under `:hopkins_per_dataset`.
 | `seed` | `Union{Int,Nothing}` | `nothing` | RNG seed for reproducibility |
 | `use_3d` | `Bool` | `false` | Include z-coordinate |
 | `per_dataset` | `Bool` | `true` | Compute per dataset and aggregate |
-| `region` | `Nothing` / `Symbol` / polygon / `Vector{CellPolygon}` / `Dict{Int,polygon}` | `nothing` | observation window for the uniform reference points (2D). `nothing` = data bbox; a `Vector{NTuple{2,Float64}}` = rejection-sample references inside it; a `Vector{CellPolygon}` = inside its cells; `:metadata` = use `smld.metadata["edge_cells"]`, else `["edge_outer_polygon"]` (from `classify_emitters`); `Dict(dataset_id=>polygon)` = per dataset. Corrects false "clustered" on non-convex domains; incompatible with `use_3d=true` |
+| `region` | `Nothing` / `Symbol` / polygon / `Vector{CellPolygon}` / `Dict{Int,polygon}` / `Dict{Int,Vector{CellPolygon}}` | `nothing` | observation window (2D): reference points are drawn inside it, localizations outside it are left out. `nothing` = data bbox; a `Vector{NTuple{2,Float64}}` = a polygon; a `Vector{CellPolygon}` = inside its cells, for each dataset those it fills (at least a tenth of the density of its main cell); `:metadata` = use `smld.metadata["edge_cells"]`, else `["edge_outer_polygon"]` (from `classify_emitters`); `Dict(dataset_id=>polygon or mask)` = per dataset, needed when datasets are different fields with overlapping cells. Corrects false "clustered" on non-convex domains; incompatible with `use_3d=true` |
 
-**Validation:** `n_samples >= 1`, `random_repeats >= 1`, `n_samples <= n_points` per group
+**Validation:** `n_samples >= 1`, `random_repeats >= 1`, `n_samples <= n_points` per group (inside `region`, when one is given)
 (violations within a group return NaN for that group rather than erroring).
 
 **Returned info:**

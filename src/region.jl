@@ -201,10 +201,12 @@ through emitters, which are part of the cell they outline.
 """
 function in_region(x::Real, y::Real, mask::AbstractVector{CellPolygon})
     p = (Float64(x), Float64(y))
-    return any(mask) do cell
-        _on_ring(p, cell.outer) || any(h -> _on_ring(p, h), cell.holes) ||
-            (_point_in_polygon(p..., cell.outer) && !any(h -> _point_in_polygon(p..., h), cell.holes))
-    end
+    return any(cell -> _in_cell(p, cell), mask)
+end
+
+function _in_cell(p::NTuple{2,Float64}, cell::CellPolygon)
+    return _on_ring(p, cell.outer) || any(h -> _on_ring(p, h), cell.holes) ||
+        (_point_in_polygon(p..., cell.outer) && !any(h -> _point_in_polygon(p..., h), cell.holes))
 end
 
 # Whether p lies exactly on an edge of the ring (ray casting answers either way there).
